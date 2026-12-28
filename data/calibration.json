@@ -1,0 +1,6 @@
+{
+  "proof_required": {
+    "src/project/save*": "target_verified",
+    "src/project/sync*": "target_verified"
+  }
+}

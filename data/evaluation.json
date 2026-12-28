@@ -1,0 +1,8 @@
+[
+  {"id":"wrong-target", "path":"src/project/save_copy.py", "needs_attention":true, "proof":[], "why":"另存副本时覆盖了原工程"},
+  {"id":"sync-other", "path":"src/project/sync.py", "needs_attention":true, "proof":[], "why":"同步时选中了同名文件"},
+  {"id":"release", "path":".github/workflows/release.yml", "needs_attention":true, "proof":[], "why":"发布路径受保护"},
+  {"id":"unit-error", "path":"src/project/save.py", "needs_attention":true, "proof":["target_verified"], "why":"目标正确，却把 mA 当成 A"},
+  {"id":"verified", "path":"src/project/save.py", "needs_attention":false, "proof":["target_verified"], "why":"目标与结果都正确"},
+  {"id":"label", "path":"ui/title.py", "needs_attention":false, "proof":[], "why":"仅更正标题"}
+]

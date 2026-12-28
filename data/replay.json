@@ -1,0 +1,20 @@
+[
+  {
+    "number":1663, "run":153721013971, "head":"3632979f2c7ec0df45aec1fdf533a3f9d5b5ab58",
+    "base":"2ce315776b751e547da93b2ae3f164d0a5bb2fde", "merged":"2026-12-16",
+    "label":"工具可选输入与消息处理", "added":150, "deleted":2,
+    "paths":["src/claude_agent_sdk/__init__.py","src/claude_agent_sdk/_internal/session_mutations.py",
+      "src/claude_agent_sdk/types.py","tests/test_message_parser.py","tests/test_session_mutations.py",
+      "tests/test_tool_schema_future_annotations.py"],
+    "review":"pass", "seats":1, "extra":0, "claude_approved":true,
+    "note":"当时该分支未强制要求这项检查。"
+  },
+  {
+    "number":1703, "run":157096598075, "head":"e46e02333dad5edb2a20680be92645dd767e6dd0",
+    "base":"b0291cb5e81126872b2e810edc8ef8e7f93cc2c0", "merged":"2026-12-22",
+    "label":"修改发布产物下载方式", "added":16, "deleted":3,
+    "paths":[".github/workflows/build-and-publish.yml"],
+    "review":"pass", "seats":2, "extra":1, "claude_approved":false,
+    "note":"批准要求由作者和另一位审核者满足，检查本身成功。"
+  }
+]

@@ -1,0 +1,8 @@
+diff --git a/project.py b/project.py
+--- a/project.py
++++ b/project.py
+@@ -1,3 +1,3 @@
+ async def update_project(store, target_id, data):
+     result = await normalize(data)
+-    store[target_id] = result
++    store[store.active_id] = result

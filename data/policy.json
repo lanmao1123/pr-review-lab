@@ -1,0 +1,17 @@
+{
+  "max_files": 50,
+  "max_lines": 4000,
+  "protected_names": [
+    ".claude", ".claude.json", ".gitattributes", ".github", ".gitmodules", ".husky",
+    ".mcp.json", ".ripgreprc", "AGENTS.md", "CLAUDE.local.md", "CLAUDE.md",
+    "CODEOWNERS", "REVIEW.md"
+  ],
+  "protected_globs": [
+    "Dockerfile*", "*/Dockerfile*", ".gitignore", "pyproject.toml", "scripts/*",
+    "src/claude_agent_sdk/_bundled/*", "src/claude_agent_sdk/_cli_version.py",
+    "src/claude_agent_sdk/_version.py", "src/claude_agent_sdk/_internal/_client_app.py",
+    "src/claude_agent_sdk/_internal/permissions.py", "src/claude_agent_sdk/_internal/session_resume.py",
+    "src/claude_agent_sdk/_internal/transport/*", "data/policy.json", "reviewlab/*", "lab.py"
+  ],
+  "proof_required": {}
+}

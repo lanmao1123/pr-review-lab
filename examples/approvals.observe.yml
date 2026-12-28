@@ -1,0 +1,27 @@
+# 非激活的托管服务示例。启用前检查团队权限、费用和路径，观察模式也可能计费。
+# https://code.claude.com/docs/en/approvals-setup
+version: 1
+mode: observe
+rules:
+  - purpose: "比较普通变更是否具备减少一人复核的条件。"
+    paths: ["**"]
+    verdict: { claude: comments, seats: 2 }
+    override:
+      - if: "pr/opened_by = humans AND claude/code_review = pass"
+        verdict: { claude: approves, seats: 1 }
+  - purpose: "大范围变更保留两人。"
+    paths: ["**"]
+    if: "pr/files_changed > 50 OR pr/diff_lines > 4000"
+    nested: inherit
+    verdict: { claude: comments, seats: 2 }
+  - purpose: "审批规则、发布路径和示例中的工程写入功能保留两人。"
+    paths:
+      - "**/.claude/**"
+      - "**/.github/**"
+      - "**/CODEOWNERS"
+      - "**/CLAUDE.md"
+      - "src/project/**"
+      - "scripts/**"
+      - "data/policy.json"
+    nested: inherit
+    verdict: { claude: comments, seats: 2 }
