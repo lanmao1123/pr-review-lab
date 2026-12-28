@@ -1,0 +1,18 @@
+{
+  "base": "527767a36cd0aa5d063acbd59dd6caf9b5e2bad2",
+  "head": "557d5d2d67729f27392f570ca4652e8c3305696c",
+  "merge_base": "527767a36cd0aa5d063acbd59dd6caf9b5e2bad2",
+  "digest": "5a3117b7802c2a0f0527508c7cb3ea8801ad431a1a75e5bc4ba1df6f8e9aaafa",
+  "observe_only": true,
+  "model": "deepseek-flash",
+  "findings": [
+    {
+      "path": "exercise/project.py",
+      "line": 8,
+      "issue": "wrong_target",
+      "evidence": "函数在更新前先 await asyncio.sleep(0) 让出控制权；若期间用户切换项目导致 store.active_id 变化，写入会落到新活动项目而非调用时指定的 target_id，静默覆盖错误对象。",
+      "test": "构造 store.active_id=1、values={1:0,2:0}，启动 save_current(store,2,5)；在 await 让出期间将 active_id 改为 1 后恢复执行；断言 values[2]==5 且 values[1] 未被修改。",
+      "source": "deepseek-flash"
+    }
+  ]
+}

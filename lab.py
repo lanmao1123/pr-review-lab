@@ -5,6 +5,7 @@ import json
 import subprocess
 import sys
 
+from reviewlab import model
 from reviewlab.claude import ask
 from reviewlab.evaluation import evaluate
 from reviewlab.gitdiff import inspect
@@ -107,12 +108,19 @@ def parse(argv):
         ("check", "在本地 Git 仓库中只读比较已提交变更"),
         ("evaluate", "用标注样本验证校准前后的策略"),
         ("claude", "可选联网，仅将合成练习补丁发送至 Claude Code"),
+        ("model", "预览固定教学补丁，或选择 OpenAI 兼容接口进行独立审查"),
     ):
         p = sub.add_parser(cmd, help=desc, description=desc, allow_abbrev=False)
         if cmd == "claude":
             p.add_argument("--send-example", action="store_true", help="确认外发固定示例，可能产生 API 费用")
             continue
         p.add_argument("--json", action="store_true", help="输出 JSON")
+        if cmd == "model":
+            p.add_argument("--case", choices=["before", "after"], required=True, help="选择教学补丁")
+            group = p.add_mutually_exclusive_group()
+            group.add_argument("--preview", action="store_true", help="仅预览请求体，不联网")
+            group.add_argument("--send-example", action="store_true", help="确认外发固定示例，可能产生模型费用")
+            continue
         if cmd == "evaluate":
             p.add_argument("--dataset", help="自定义评估样本 JSON")
             p.add_argument("--policy", help="校准前策略 JSON")
@@ -144,6 +152,13 @@ def main(argv=None):
     try:
         if args.cmd == "claude":
             print(ask(args.send_example))
+            return 0
+        if args.cmd == "model":
+            result = model.review(args.case, args.preview, args.send_example)
+            if args.json:
+                print(json.dumps(result, ensure_ascii=False, indent=2))
+            else:
+                model.show(result)
             return 0
         if args.cmd == "demo":
             result = run_demo()

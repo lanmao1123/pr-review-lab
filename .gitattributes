@@ -1,0 +1,2 @@
+# A lone space marks an empty context line in a unified diff.
+examples/*.diff text eol=lf whitespace=-blank-at-eol

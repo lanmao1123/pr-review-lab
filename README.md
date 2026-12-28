@@ -4,9 +4,20 @@
 
 本项目是独立教学实现，适合小组练习和观察现有流程。公开运行记录、离线推演和真实 Claude Code 调用分开呈现。所有输出都只供人参考，程序没有发布评论、投批准票或合并 PR 的接口。
 
-## 先跑一次，约 1 分钟
+## 一分钟上手
 
-解压或克隆到本地，在仓库目录执行。需要 Python 3.10 或更高版本。下面的练习只用 Python 标准库，不联网、不需要账号或 API 密钥。
+下载仓库 ZIP 后解压，或克隆仓库，在包含 `cr.py` 的目录打开终端。Python 3.10 及以上即可，无需安装依赖或提供密钥。前两条命令均可断网使用。
+
+| 想做什么 | macOS 或 Linux | Windows |
+|---|---|---|
+| 看一条真实教学 PR 怎样从发现问题到修复复验 | `python3 cr.py` | `py -3 cr.py` |
+| 试审批规则，比较历史样本漏判 | `python3 lab.py demo` | `py -3 lab.py demo` |
+
+第一次练习建议直接运行 `python3 cr.py`。你会看到 [GitHub 教学 PR #1](https://github.com/lanmao1123/pr-review-lab/pull/1) 的两版结果。初版在切换工程后把 12 mA 写进了 B，静态规则、真实模型审查记录和受控复现合并为一条问题。修复版把 12 mA 写给 A，B 保持 10 mA。这项回归已经复验，其他风险仍需人判断。
+
+[模型与源码实测记录](VALIDATION.md)　[官方源码对应关系](CR_DESIGN.md)　[对自己的 PR 做只读审查](TEAM_MODEL.md)
+
+## 审批策略练习
 
 ```sh
 python3 lab.py demo
@@ -78,8 +89,13 @@ python3 lab.py simulate --files 1 --path src/project/save.py --calibrated --proo
 
 **小组挑战**　编辑一份独立的校准规则，同时加入单位校验。为证据齐全的合法写入增加正例。比较漏判数和误报数，说明为什么要求所有变更都加人也可能是坏结果。
 
+## 可选练习，用 OpenAI 兼容模型复核两份教学补丁
+
+先执行 `python3 lab.py model --case before --preview` 预览请求。按[模型接入指南](MODEL.md)设置服务和凭据，明确选择发送后，分别审查修复前后的合成代码。默认不联网，结果不会写回 PR。
+
 ## 带到自己的团队
 
+- [团队模型审查](TEAM_MODEL.md)演示如何预览自己的变更、逐次确认外发内容，再将带提交号的意见导入本地报告。
 - [本地 Git 观察与自定义策略](TEAM.md)给出团队接入步骤、信号边界、样本格式与评估方法。
 - [Claude Code 和托管 Approvals](CLAUDE_INTEGRATION.md)说明如何显式选择联网练习，或查看独立的原生配置模板。默认不会激活任何工作流。
 - [原始文章](https://claude.dev/blog/our-prs-doubled-every-45-days/#the-outer-loop-checking-that-quality-holds)介绍如何用真实上线结果持续调整分类器。

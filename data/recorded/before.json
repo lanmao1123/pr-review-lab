@@ -1,0 +1,9 @@
+{
+  "case": "before",
+  "model": "deepseek-flash",
+  "observe_only": true,
+  "risk": "wrong_target",
+  "reason": "新增的 await asyncio.sleep(0) 会让出执行权；随后赋值改为 store.values[store.active_id]，不再使用参数 target_id。若保存期间切换活动工程，active_id 已变，结果会写入新工程，存在可达的写错工程路径。",
+  "test": "构造 store.active_id='A'；create_task(save_current(store,'A',100)) 后立即改为 'B'，再 await 任务；断言 store.values['A']==100 且 'B' 不存在。当前代码会写入 B，测试失败。",
+  "diff_sha256": "e0805d06fb012a2c9f913b5b58471eb8c2d32d929d860092eb392f396837b25b"
+}

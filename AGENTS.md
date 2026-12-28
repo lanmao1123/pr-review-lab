@@ -5,3 +5,9 @@
 - 本地验证执行 python3 -m unittest discover -v 和 python3 lab.py demo。默认数据的 python3 lab.py evaluate --require-baseline 预期返回 1，保留单位错配的漏判教学案例。
 - 仅使用合成或公开数据。不要在此处添加真实团队对话、个人姓名、私有仓库地址、密钥、真实业务补丁或工作流自动开关。
 - 不得自动批准、推送、合并或调用付费模型。原生观察示例留在 examples/，变更真实仓库规则要由相应维护者明确授权。
+
+## 2026-12-28
+
+- `cr.py` 是默认离线复验入口，`team_review.py` 对真实仓库先做只读预览。严禁自动确认预览摘要或用模型意见代替审批。
+- 不将用户代码、模型地址、真实密钥、私有审查报告提交到仓库。data/recorded 只收录公开教学 PR 的固定结果。
+- 回归时同时运行 `python3 cr.py` 和 `python3 -m unittest discover -v`。固定补丁版本与模型记录必须一致，不可忽略摘要不匹配。

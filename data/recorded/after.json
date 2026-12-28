@@ -1,0 +1,9 @@
+{
+  "case": "after",
+  "model": "deepseek-flash",
+  "diff_sha256": "55a54bc19abaa276f48ce4085ae64e0bf8f6640c40e02bfe5ff4c48d92dd756b",
+  "observe_only": true,
+  "risk": "no_finding",
+  "reason": "新增 async 与 await asyncio.sleep(0) 只会让出执行权；写入键仍是函数参数 target_id，挂起后没有重新读取当前工程或全局状态，因此切换活动工程不会改变写入目标，未发现可达的写错工程路径。",
+  "test": "构造 store，调用 task=save_current(store,'A',5)；在 await task 前把模拟的活动工程变量改为'B'并执行其他任务；await task 后断言 store.values 仅为 {'A':5} 且不含'B'。"
+}
