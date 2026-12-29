@@ -19,3 +19,5 @@
 - 仅将合成案例纳入测试。用户仓库快照、SQLite 历史、候选补丁、线上归因、真实模型配置和私有报告不得提交。外循环的校准、盲测与采纳相互独立。
 
 - 本仓自检使用 `.github/workflows/self-verify.yml`，消费方模板保留在 examples。提交前用 `python3 -m tools.self_verify` 检查暂存区。push 的 head 与 PR 的临时合并结果分别核对，不能混用。安全规则变更同时验证本地门禁和外发预检。
+
+- GitHub Actions 使用单独可信策略绑定事件、工作流及实际检出证据。通用默认策略不预置 App。多批次预览保存在仓外，只有可信操作者能维护缓存、历史和处置文件。回归覆盖 tests.test_actions、tests.test_batches、tests.test_flow。

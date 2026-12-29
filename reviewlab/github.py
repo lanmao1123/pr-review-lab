@@ -7,6 +7,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, build_opener
 
 from .model import NoRedirect, unique
+from . import actions, gate
 
 _MAX_BYTES = 8 * 1024 * 1024
 _PAGE_SIZE = 100
@@ -38,6 +39,7 @@ class _Client:
         self.root = "https://api.github.com/repos/" + repository
         self.token = os.getenv("GH_TOKEN") or os.getenv("GITHUB_TOKEN")
         _require(not self.token or re.fullmatch(r"[!-~]+", self.token), "请检查 GitHub 令牌格式。")
+        self.authenticated = bool(self.token)
         self.opener = build_opener(NoRedirect())
         self.requests = 0
 
@@ -98,7 +100,7 @@ class _Client:
 
     def can_write(self, identity, *, author=False):
         _, login, human = identity
-        if not human or not self.token:
+        if not human or not self.authenticated:
             # GitHub 不接受匿名的权限查询。未知权限不提升作者或审查人资格。
             return False
         data, _ = self.get(f"/collaborators/{login}/permission", author_permission=author)
@@ -133,7 +135,7 @@ def _pull(client, repository, number):
     author = _identity(data["user"])
     head_repo = (head.get("repo") or {}).get("full_name") or ""
     snapshot = {
-        "source": "github", "repository": canonical, "number": number,
+        "source": "github", "head_ref": head["ref"], "repository": canonical, "number": number,
         "base": _sha(base["sha"]), "head": _sha(head["sha"]),
         "author": author[1], "author_human": author[2],
         "fork": head_repo.lower() != repository.lower(),
@@ -142,7 +144,9 @@ def _pull(client, repository, number):
         # 未合并时 GitHub 也可能给出测试合并提交，不能将它当作实际结果。
         "merge_sha": _sha(data["merge_commit_sha"]) if data["merged"] else None,
     }
-    revision = (author, base["ref"], head["ref"], head_repo, data.get("updated_at"))
+    snapshot["intent_id"] = gate.policy_id([base["ref"], head["ref"], data.get("title"), data.get("body")])
+    snapshot["unresolved_threads"] = 0 if data.get("review_comments") == 0 else None
+    revision = (author, base["ref"], head["ref"], head_repo, data.get("updated_at"), data.get("merge_commit_sha"))
     return snapshot, revision, data["mergeable"]
 
 
@@ -161,10 +165,14 @@ def _result(run, expected_app, head):
     return "unknown"
 
 
-def _checks(client, head, required):
+def _checks(client, snapshot, required, config, test_merge):
+    head = snapshot["head"]
+    evidence, cache = {}, {}
+    if config is not None:
+        actions.validate(config, required)
     results = dict.fromkeys(required, "unknown")
     if not any(required.values()):
-        return results
+        return results, evidence
     # GitHub 对一个 ref 只返回最近 1000 个套件里的 runs，单看 run 总数无法发现截断。
     suites, _ = client.get(f"/commits/{head}/check-suites?per_page=1")
     count = suites["total_count"]
@@ -174,15 +182,28 @@ def _checks(client, head, required):
         name = run["name"]
         _require(count > 0 and isinstance(name, str))
         if name in required:
-            results[name] = "unknown" if name in seen else _result(run, required[name], head)
+            status = "unknown" if name in seen else _result(run, required[name], head)
+            evidence.pop(name, None)
+            if required[name] == actions.APP_ID and status in ("pass", "fail"):
+                if config and hasattr(client, "job_log"):
+                    try:
+                        evidence[name] = actions.verify(client, snapshot, config, run, test_merge, cache)
+                    except ValueError:
+                        # A failed sibling can invalidate a green job. Keep independently proven failures.
+                        status = "unknown"
+                elif status == "pass":
+                    status = "unknown"
+            results[name] = status
             seen.add(name)
-    return results
+    return results, evidence
 
 
 def _reviews(client, number, head, author, allowed):
     # GitHub 按时间正序返回。按稳定账号 ID 合并，账号与登录名映射有变化则放弃快照。
     identities, logins, decisions = {author[0]: author}, {author[1]: author[0]}, {}
+    review_ids, seen = {}, []
     for row in client.items(f"/pulls/{number}/reviews"):
+        seen.append(row["id"])
         state = row["state"]
         if state in ("COMMENTED", "PENDING"):
             continue
@@ -197,6 +218,7 @@ def _reviews(client, number, head, author, allowed):
             decisions.pop(uid, None)
         elif state == "CHANGES_REQUESTED" or _sha(row["commit_id"]) == head:
             decisions[uid] = state
+            review_ids[login] = row["id"]
         elif decisions.get(uid) == "APPROVED":
             decisions.pop(uid)
     approvals, rejected = [], []
@@ -207,10 +229,10 @@ def _reviews(client, number, head, author, allowed):
             rejected.append(login)
         elif login in allowed or (not allowed and client.can_write(identities[uid])):
             approvals.append(login)
-    return sorted(approvals), sorted(rejected)
+    return sorted(approvals), sorted(rejected), {u: review_ids[u] for u in approvals}, seen
 
 
-def fetch_snapshot(repository: str, number: int, policy: dict) -> dict:
+def fetch_snapshot(repository: str, number: int, policy: dict, *, use_gh=False) -> dict:
     """读取一致版本的观察快照。失败抛出 GitHubError，调用方不可沿用旧结果。"""
     _require(isinstance(repository, str) and _REPO.fullmatch(repository) and _positive(number),
              "请提供 owner/repo 格式的仓库名和正整数 PR 编号。")
@@ -222,17 +244,27 @@ def fetch_snapshot(repository: str, number: int, policy: dict) -> dict:
                  and all(isinstance(v, str) and _LOGIN.fullmatch(v) for v in reviewers),
                  "请检查受信任策略中的检查名称、GitHub App ID 与审查人。")
         allowed = {login.lower() for login in reviewers}
-        client = _Client(repository)
+        if use_gh:
+            from .gh_transport import CliClient
+            client = CliClient(repository)
+        else:
+            client = _Client(repository)
         snapshot, revision, _ = _pull(client, repository, number)
         head, author = snapshot["head"], revision[0]
         trusted = client.can_write(author, author=True)
-        approvals, changes = _reviews(client, number, head, author, allowed)
-        statuses = _checks(client, head, checks)
+        approvals, changes, approval_ids, seen_ids = _reviews(client, number, head, author, allowed)
+        if snapshot["merged"]:
+            # A final (possibly squashed) merge is never the temporary PR test object.
+            statuses, receipts = dict.fromkeys(checks, "unknown"), {}
+        else:
+            statuses, receipts = _checks(client, snapshot, checks, policy.get("github_actions"), revision[-1])
+        threads = client.discussions(snapshot) if use_gh else snapshot["unresolved_threads"]
         final, new_revision, mergeable = _pull(client, repository, number)
         _require(snapshot == final and revision == new_revision,
                  "采集期间 PR 版本或状态发生变化，请重新采集。")
         snapshot.update(author_trusted=trusted, approvals=approvals, changes_requested=changes,
-                        checks=statuses, mergeable=mergeable)
+                        checks=statuses, mergeable=mergeable, approval_ids=approval_ids,
+                        action_receipts=receipts, unresolved_threads=threads, seen_review_ids=seen_ids)
         _require(not client.token or client.token not in json.dumps(snapshot, ensure_ascii=False),
                  "GitHub 数据与凭据重叠，已停止输出。")
         return snapshot

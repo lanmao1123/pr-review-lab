@@ -21,7 +21,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
           ref: ${{ github.sha }}
-      - name: Test the engine and replay both review loops offline
+      - name: Verify the tested revision in isolation
         env:
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
@@ -30,7 +30,13 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          python3 -m tools.self_verify --revision
+          verifier=$(mktemp "$RUNNER_TEMP/reviewlab.XXXXXXXX")
+          git --no-replace-objects cat-file blob "$GITHUB_SHA:tools/isolated.py" > "$verifier"
+          python3 -I -S "$verifier" --revision
+      - name: Run candidate tests separately
+        shell: bash
+        run: |
+          set -euo pipefail
           python3 -m unittest discover -v
           python3 lab.py demo
           python3 cr.py
@@ -57,5 +63,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          python3 -m tools.self_verify --revision
-          python3 -m tools.self_verify
+          verifier=$(mktemp "$RUNNER_TEMP/reviewlab.XXXXXXXX")
+          git --no-replace-objects cat-file blob "$GITHUB_SHA:tools/isolated.py" > "$verifier"
+          python3 -I -S "$verifier" --revision
+          python3 -I -S "$verifier"

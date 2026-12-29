@@ -10,10 +10,12 @@ class SelfVerifyTests(unittest.TestCase):
         text = workflow.read_text(encoding="utf-8")
         for item in ("pull_request:", "push:", "verify/**", "feat/portable-review-workflow",
                      "contents: read", "github.event.pull_request.base.sha",
-                     "github.event.pull_request.head.sha", "python3 -m tools.self_verify"):
+                     "github.event.pull_request.head.sha", "tools/isolated.py"):
             self.assertIn(item, text)
         self.assertEqual(text.count("persist-credentials: false"), 2)
-        self.assertEqual(text.count("python3 -m tools.self_verify --revision"), 2)
+        self.assertEqual(text.count('python3 -I -S "$verifier" --revision'), 2)
+        self.assertEqual(text.count('python3 -I -S "$verifier"\n'), 1)
+        self.assertNotIn("python3 -m tools.self_verify", text)
         self.assertEqual(text.count('test "$(git rev-parse HEAD)" = "$GITHUB_SHA"'), 2)
         self.assertEqual(text.count("ref: ${{ github.sha }}"), 2)
         self.assertEqual(text.count("actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"), 2)
@@ -214,3 +216,39 @@ class RevisionTests(unittest.TestCase):
                                ((base, head), ()), ((base,), (ancestor,))):
             with self.assertRaises(ValueError):
                 verify(pull, merge, parents, roots)
+
+    def test_candidate_packages_do_not_load_in_verifier(self):
+        import os
+        import json
+        import sys
+        import subprocess
+        import tempfile
+        root = Path(__file__).resolve().parents[1]
+        policy = json.loads((root / "examples/github/self-gate.json").read_text())
+        paths = policy["github_actions"]["pins"]
+        self.assertIn("tools/isolated.py", paths)
+        with tempfile.TemporaryDirectory() as tmp:
+            def git(*args):
+                return subprocess.check_output(["git", "-c", "core.hooksPath=/dev/null",
+                     "-c", "user.name=Example", "-c", "user.email=example@example.invalid",
+                     "-c", "commit.gpgSign=false", *args], cwd=tmp).decode().strip()
+            git("init", "-q", "--template=", "-b", "main")
+            for name, sha in paths.items():
+                path = Path(tmp) / name
+                path.parent.mkdir(exist_ok=True, parents=True)
+                path.write_bytes((root / name).read_bytes())
+                self.assertEqual(git("hash-object", name), sha)
+            for path in ("tools/__init__.py", "json/__init__.py", "reviewlab/safety/__init__.py"):
+                f = Path(tmp) / path
+                f.parent.mkdir(exist_ok=True, parents=True)
+                f.write_text("raise RuntimeError('shadow module loaded')")
+            git("add", ".")
+            git("commit", "-qm", "fixture")
+            head = git("rev-parse", "HEAD")
+            env = dict(os.environ, GITHUB_EVENT_NAME="push", PUSH_HEAD=head, GITHUB_SHA=head, PYTHONPATH=tmp)
+            def invoke(*args):
+                output = subprocess.check_output([sys.executable, "-I", "-S", "tools/isolated.py", *args],
+                                                 cwd=tmp, env=env)
+                return json.loads(output)
+            self.assertEqual(invoke("--revision")["tested"], head)
+            self.assertEqual(invoke(), {"entries": len(paths) + 3, "issues": {}})

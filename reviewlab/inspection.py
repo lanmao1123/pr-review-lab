@@ -1,13 +1,20 @@
 """Read Git objects only. Never run tests, hooks or scripts from a candidate tree."""
+import hashlib
 import re
 
-from . import gitdiff, safety
+from . import gate, gitdiff, safety, team_model
 from .gate import LEVELS, classify, matches, policy_id, require
 
 _GUARD = re.compile(r"^\s*(?:if\b|unless\b|assert\b|guard\b|require\s*\(|throw\b)")
 _MARKER = re.compile(r"^(?:<{7} |>{7} |\|{7} )")
 _MAX_BLOB = 2 * 1024 * 1024
 _MAX_TOTAL = 16 * 1024 * 1024
+
+
+def report_path(path):
+    if not gate._valid_path(path) or team_model.BLOCK_PATH.search(path) or safety.unsafe_outbound(path):
+        return "withheld/" + hashlib.sha256(path.encode()).hexdigest()
+    return path
 
 
 def _within_budget(repo, diff):
@@ -73,7 +80,10 @@ def inspect_change(repo, diff, policy):
             signals.add("scan_incomplete")
     else:
         signals.add("scan_incomplete")
-    return {"paths": list(diff["paths"]), "lines": diff["lines"],
+    paths = [report_path(path) for path in diff["paths"]]
+    if tuple(paths) != tuple(diff["paths"]):
+        signals.add("scan_incomplete")
+    return {"paths": paths, "lines": diff["lines"],
             "warnings": list(diff["warnings"]), "signals": sorted(signals)}
 
 
@@ -88,6 +98,8 @@ def revision(repo, s, change, policy, previous):
     paths = change["paths"]
     if s["base"] != previous["base"] or policy_id(policy) != previous["policy_id"]:
         mode, reason = "full", "base_or_policy_changed"
+    elif previous.get("intent_id") != s.get("intent_id"):
+        mode, reason = "full", "intent_changed"
     elif old == s["head"]:
         mode, reason = "refresh", "same_head"
         paths = []
@@ -101,7 +113,7 @@ def revision(repo, s, change, policy, previous):
         elif delta["merge_base"] != old:
             mode, reason = "full", "history_rewritten"
         else:
-            paths = list(delta["paths"])
+            paths = [report_path(path) for path in delta["paths"]]
             before = previous["change"]
             raised = LEVELS.index(classify(change, policy)["risk"]) > LEVELS.index(previous["risk"])
             expanded = (raised or set(paths) - set(before["paths"]) or

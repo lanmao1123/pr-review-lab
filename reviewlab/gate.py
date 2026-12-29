@@ -40,7 +40,7 @@ def _valid_path(path):
 def validate_policy(policy):
     fields = {"version", "checks", "reviewers", "low_paths", "high_paths", "high_signals",
               "max_files", "max_lines", "people", "max_rounds", "proof_required"}
-    extra = {"min_reviews", "roles", "signal_terms"}
+    extra = {"min_reviews", "roles", "signal_terms", "github_actions"}
     require(isinstance(policy, dict) and fields <= set(policy) <= fields | extra,
             "策略缺少字段或包含未知字段，请对照 data/gate.json")
     require(type(policy["version"]) is int and policy["version"] == 1, "不支持的策略版本")
@@ -49,6 +49,7 @@ def validate_policy(policy):
     require(all(NAME.fullmatch(x) for x in policy["reviewers"]), "复核人标识无效")
     for key in ("max_files", "max_lines", "max_rounds"):
         require(type(policy[key]) is int and policy[key] > 0, f"{key} 应为正整数")
+    require(policy["max_rounds"] <= 3, "自动复查不得超过三轮")
     checks = policy["checks"]
     require(isinstance(checks, dict) and all(_text(k) and (v is None or type(v) is int and v > 0)
                                            for k, v in checks.items()), "检查名或来源 App ID 无效")
@@ -74,6 +75,9 @@ def validate_policy(policy):
         require(_text(name) and isinstance(rule, dict) and set(rule) == {"side", "paths", "contains"}
                 and rule["side"] in ("added", "removed") and _strings(rule["paths"]) and rule["paths"]
                 and _strings(rule["contains"]) and rule["contains"], "变更内容规则无效")
+    if "github_actions" in policy:
+        from .actions import validate
+        validate(policy["github_actions"], checks)
     return policy
 
 
@@ -133,13 +137,24 @@ def validate_snapshot(s):
     require(isinstance(s["checks"], dict) and all(
         _text(n) and v in ("pass", "fail", "pending", "unknown") for n, v in s["checks"].items()),
         "检查状态无效")
+    threads = s.get("unresolved_threads")
+    require(threads is None or type(threads) is int and threads >= 0, "讨论计数无效")
+    if "intent_id" in s:
+        require(_text(s["intent_id"]) and re.fullmatch("[0-9a-f]{64}", s["intent_id"]), "意图摘要无效")
+    ids = s.get("approval_ids", {})
+    require(isinstance(ids, dict) and all(name in s["approvals"] and type(i) is int and i > 0
+                                          for name, i in ids.items()), "复核记录编号无效")
+    seen = s.get("seen_review_ids", list(ids.values()))
+    require(isinstance(seen, list) and all(type(i) is int and i > 0 for i in seen)
+            and len(seen) == len(set(seen)) and len(ids) == len(set(ids.values()))
+            and set(ids.values()) <= set(seen), "审查编号缺失、重复或由多人共用")
     return s
 
 
 def quorum(snapshot, policy, risk):
     author = snapshot["author"].casefold()
-    trusted = (snapshot["author_human"] and snapshot.get("author_trusted", False)
-               and not author.endswith("[bot]") and not snapshot.get("fork", False))
+    trusted = (snapshot["author_human"] is True and snapshot.get("author_trusted") is True
+               and not author.endswith("[bot]") and snapshot.get("fork") is False)
     allowed = {n.casefold() for n in policy["reviewers"]}
     veto = {n.casefold() for n in snapshot["changes_requested"]}
     voters = {n.casefold() for n in snapshot["approvals"] if n.casefold() != author
@@ -162,20 +177,24 @@ def required_checks(change, policy):
                             if any(matches(path, [pat]) for path in change["paths"])})
 
 
-def decide(s, change, policy, *, findings=(), live_review=False, revision=None):
+def decide(s, change, policy, *, findings=(), review_origin=None, revision=None, incomplete=False):
     """Statuses are observations of one revision. No previous pass or vote is inherited."""
     validate_snapshot(s)
     result = classify(change, policy)
     roles = policy.get("roles", DEFAULT_ROLES)
     checks = {name: s["checks"].get(name, "unknown") for name in required_checks(change, policy)}
     ai = roles["ai"]
-    if live_review and policy["checks"][ai] is None and checks[ai] == "unknown":
+    if review_origin == "simulation" and checks[ai] == "pass":
+        checks[ai] = "unknown"
+    if review_origin in ("single", "provider") and policy["checks"][ai] is None and checks[ai] == "unknown":
         checks[ai] = "fail" if findings else "pass"
     votes = quorum(s, policy, result["risk"])
     hard, waiting = [], []
     if not change["paths"] or s["base"] == s["head"]:
         hard.append("empty_diff")
     hard += sorted(set(change.get("signals", [])) & HARD_SIGNALS)
+    if incomplete:
+        hard.append("incomplete_review")
     if findings:
         hard.append("open_findings")
     if s.get("draft"):
@@ -189,6 +208,10 @@ def decide(s, change, policy, *, findings=(), live_review=False, revision=None):
         hard.append("merge_conflict")
     elif s["mergeable"] is None:
         waiting.append("merge_status_unknown")
+    if s.get("unresolved_threads") is None:
+        waiting.append("discussions_unknown")
+    elif s.get("unresolved_threads"):
+        hard.append("unresolved_threads")
     if votes["changes_requested"]:
         hard.append("changes_requested")
     if votes["missing"]:
@@ -211,5 +234,5 @@ def decide(s, change, policy, *, findings=(), live_review=False, revision=None):
         status = "ready"
     return {**{k: s[k] for k in ("repository", "number", "base", "head", "merged", "merge_sha")},
             **result, "change": change, "policy_id": policy_id(policy), "checks": checks, "roles": roles,
-            "quorum": votes, "revision": revision, "findings": list(findings),
+            "quorum": votes, "revision": revision, "review_origin": review_origin, "findings": list(findings),
             "blockers": hard, "pending": waiting, "status": status, "ready": status == "ready"}

@@ -7,7 +7,7 @@ def sample():
             "author": "writer", "author_human": True, "author_trusted": True, "fork": False,
             "checks": {"ci": "pass", "security": "pass", "ai-review": "pass"},
             "approvals": [], "changes_requested": [], "mergeable": True, "merged": False,
-            "merge_sha": None}
+            "unresolved_threads": 0, "merge_sha": None}
 
 
 def demo():

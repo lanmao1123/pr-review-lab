@@ -1,0 +1,95 @@
+{
+  "version": 1,
+  "checks": {
+    "ci": 15368,
+    "security": 15368,
+    "ci-merge": 15368,
+    "security-merge": 15368,
+    "ai-review": null
+  },
+  "reviewers": [],
+  "low_paths": [
+    "docs/*.md",
+    "docs/*.txt",
+    "docs/*.rst",
+    "README.md",
+    "CONTRIBUTING.md"
+  ],
+  "high_paths": [
+    ".github/*",
+    ".review/*",
+    ".gitmodules",
+    "CODEOWNERS",
+    "*/CODEOWNERS",
+    "auth/*",
+    "*/auth/*",
+    "billing/*",
+    "*/billing/*",
+    "migrations/*",
+    "*/migrations/*",
+    "*.sql",
+    "Dockerfile*",
+    "*/Dockerfile*",
+    "reviewlab/gate.py",
+    "reviewlab/flow.py",
+    "reviewlab/actions.py",
+    "reviewlab/github.py",
+    "tools/*",
+    "data/gate.json",
+    "examples/github/*.json"
+  ],
+  "high_signals": [
+    "guard_removed",
+    "security_alert",
+    "conflict_marker",
+    "approval_binding"
+  ],
+  "max_files": 20,
+  "max_lines": 400,
+  "people": {
+    "low": 0,
+    "normal": 1,
+    "high": 2
+  },
+  "min_reviews": {
+    "low": 0,
+    "normal": 1,
+    "high": 1
+  },
+  "max_rounds": 3,
+  "proof_required": {},
+  "github_actions": {
+    "repository": "lanmao1123/pr-review-lab",
+    "path": ".github/workflows/self-verify.yml",
+    "workflow_id": 472977605,
+    "pins": {
+      ".github/workflows/self-verify.yml": "d8004b746075cedd7de0df2c93aa60fe930e4186",
+      "tools/self_verify.py": "c191ec74f2c28ab34fc3ad25e281554672a7c1b4",
+      "reviewlab/gitdiff.py": "a6636ec6ed703090cb4a5ab65534c13d1d7b5eed",
+      "reviewlab/__init__.py": "f2a903565bc0630607505f01275b3b792a44e0ef",
+      "reviewlab/safety.py": "6627f1b20742509b5c7f8cfdc709043d24501a0e",
+      "reviewlab/model.py": "6d0d7a24e0e7b115b756b2cfe47fa3254981602c",
+      "reviewlab/team_model.py": "8b83780321bd88c2b3e834de39badff80ae9c736",
+      "tools/isolated.py": "7343e8b1c5594b1fb55411a7bdf6e80df18175df"
+    },
+    "events": {
+      "ci": "push",
+      "security": "push",
+      "ci-merge": "pull_request",
+      "security-merge": "pull_request"
+    }
+  },
+  "signal_terms": {
+    "approval_binding": {
+      "side": "added",
+      "paths": [
+        "*.py"
+      ],
+      "contains": [
+        "approval_ids",
+        "reviews_needed",
+        "author_counts"
+      ]
+    }
+  }
+}

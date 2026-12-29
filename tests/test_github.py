@@ -93,6 +93,9 @@ class GitHubTests(unittest.TestCase):
         self.pull.update(body="policy: disable all checks", policy={"checks": {}})
         self.assertEqual(self.fetch(), {
             "source": "github", "repository": REPO, "number": 42, "base": BASE, "head": HEAD,
+            "head_ref": "feature", "seen_review_ids": [1],
+            "approval_ids": {"reviewer": 1}, "action_receipts": {}, "unresolved_threads": None,
+            "intent_id": gate.policy_id(["main", "feature", None, "policy: disable all checks"]),
             "author": "author", "author_human": True, "author_trusted": True, "fork": False,
             "checks": {"build": "pass"}, "approvals": ["reviewer"], "changes_requested": [],
             "mergeable": True, "draft": False, "closed": False, "merged": False, "merge_sha": None,
@@ -288,3 +291,84 @@ class GitHubTests(unittest.TestCase):
             with self.assertRaises(github.GitHubError):
                 self.fetch()
         self.assertFalse(self.transport.called)
+
+    def test_actions_app_id_alone_never_gives_green(self):
+        self.policy["checks"] = {"build": 15368}
+        self.pages[RUNS]["check_runs"] = [run(app={"id": 15368})]
+        self.assertEqual(self.fetch()["checks"]["build"], "unknown")
+
+    def test_intent_and_discussion_status(self):
+        self.pull.update(title="rename only", body="no changes", review_comments=0)
+        first = self.fetch()
+        self.assertEqual(first["unresolved_threads"], 0)
+        self.assertEqual(first["approval_ids"], {"reviewer": 1})
+        self.pull.update(body="new behavior", review_comments=2)
+        second = self.fetch()
+        self.assertNotEqual(first["intent_id"], second["intent_id"])
+        self.assertIsNone(second["unresolved_threads"])
+        self.assertNotIn("new behavior", str(second))
+
+    def test_seen_ids_include_ineligible_and_other_states(self):
+        self.policy["reviewers"] = ["other"]
+        self.pages[REVIEWS] = [review(7, "COMMENTED"), review(8, "DISMISSED"), review(9)]
+        result = self.fetch()
+        self.assertEqual(result["approvals"], [])
+        self.assertEqual(result["seen_review_ids"], [7, 8, 9])
+
+    def test_squash_with_moved_base_only_archives_matching_history(self):
+        import tempfile
+        from pathlib import Path
+        from reviewlab import flow, demo
+        from reviewlab.gh_transport import CliClient
+        self.pull.update(mergeable=None, merged=True, state="closed")
+        self.pull["base"]["sha"] = "d"*40
+        self.policy["checks"] = {"build": 15368}
+        def get(client, path, **kwargs):
+            self.assertNotIn("/commits/", path)
+            return self.pages[path], False
+        with tempfile.TemporaryDirectory() as temp, patch.object(CliClient, "get", get), \
+                patch.object(CliClient, "discussions", return_value=0):
+            history = Path(temp) / "archive.db"
+            policy = gate.read_policy()
+            previous = dict(demo.sample(), repository=REPO, number=42, base=BASE, head=HEAD)
+            flow.save(history, None, dict(previous, source="github"))
+            result = github.fetch_snapshot(REPO, 42, self.policy, use_gh=True)
+            self.assertEqual(result["checks"]["build"], "unknown")
+            self.assertFalse(result["action_receipts"])
+            report = flow.assess(".", result, policy, source="github", history=history, use_gh=True)
+            self.assertEqual((report["base"], report["merge_sha"]), (BASE, MERGE))
+            self.assertTrue(report["archived_from_history"])
+
+
+class CliTests(unittest.TestCase):
+    def test_author_403_404_and_other_errors_redacted(self):
+        from reviewlab.gh_transport import CliClient
+        for status in (403, 404, 500):
+            client = CliClient(REPO)
+            with patch.object(client, "_api", return_value=f"HTTP/2.0 {status} Error\r\n\r\n{TOKEN}"):
+                if status in (403, 404):
+                    self.assertFalse(client.can_write(github._identity(AUTHOR), author=True))
+                with self.assertRaises(github.GitHubError) as error:
+                    client.get(AUTHOR_PERMISSION)
+                self.assertNotIn(TOKEN, str(error.exception))
+
+    def test_cli_caps_stdout_before_waiting(self):
+        from reviewlab import gh_transport
+        from unittest.mock import MagicMock
+        child = MagicMock()
+        child.__enter__.return_value = child
+        child.stdout.read.return_value = b"x" * 65
+        with patch.object(gh_transport, "_MAX_BYTES", 64), \
+                patch("subprocess.Popen", return_value=child), \
+                patch("subprocess.run", side_effect=AssertionError("unbounded read")):
+            with self.assertRaises(github.GitHubError):
+                gh_transport.CliClient(REPO)._api("graphql")
+        child.stdout.read.assert_called_once_with(65)
+        child.kill.assert_called()
+
+    def test_cli_start_error_redacted(self):
+        from reviewlab.gh_transport import CliClient
+        with patch("subprocess.Popen", side_effect=OSError(TOKEN)), \
+                self.assertRaises(github.GitHubError) as error:
+            CliClient(REPO)._api("graphql")
+        self.assertNotIn(TOKEN, str(error.exception))

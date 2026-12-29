@@ -289,3 +289,164 @@ class FlowTests(unittest.TestCase):
             self.assertTrue(json.loads(output.read_text())["ready"])
             self.assertEqual(main(args + ["--out", str(output)]), 2)
             self.assertEqual(main(args + ["--history", str(self.repo / "state.sqlite")]), 2)
+
+    def setup_issue(self):
+        preview = team_model.prepare(self.repo, self.base, self.first)
+        report = {k: preview[k] for k in ("base", "head", "merge_base", "digest")}
+        report.update(observe_only=True, model="fixture-model", findings=[
+            dict(path="editor.py", line=1, side="LEFT", source="fixture-model",
+                 issue="guard", evidence="missing guard", test="pause then write")])
+        self.snapshot["approvals"] = ["peer"]
+        self.assertIn("open_findings", self.assess(review=report)["blockers"])
+
+    def test_advance_base(self):
+        self.setup_issue()
+        self.git("checkout", "-b", "base2", self.base)
+        self.snapshot["base"] = self.change("elsewhere\n", "other.txt")
+        self.assertIn("open_findings", self.assess()["blockers"])
+
+    def test_advance_head(self):
+        self.setup_issue()
+        self.snapshot["head"] = self.change("elsewhere\n", "other.txt")
+        self.assertIn("open_findings", self.assess()["blockers"])
+
+    def test_live_empty(self):
+        self.setup_issue()
+        self.assertIn("open_findings", self.paid()["blockers"])
+
+    def test_disposition_is_bound_to_prior_record_and_current_version(self):
+        self.setup_issue()
+        current = self.assess()
+        self.assertEqual(current["finding_delta"]["repeated"], 1)
+        finding = current["findings"][0]
+        record = dict(binding=current["disposition_binding"], items=[
+            dict(id=finding["id"], decision="false_positive", evidence="explicit counterexample in fixture")])
+        self.snapshot["head"] = self.change("if paused: return\nwrite(2)\n")
+        with self.assertRaises(ValueError):
+            self.assess(disposition=record)
+        revised = self.assess()
+        self.assertEqual(revised["findings"][0]["origin_head"], self.first)
+        record["binding"] = revised["disposition_binding"]
+        record["items"][0].update(decision="fixed", evidence="regression test passes with original guard")
+        with self.assertRaises(ValueError):
+            self.assess(disposition=dict(record, items=[dict(record["items"][0], evidence="")]))
+        self.snapshot["checks"]["ci"] = "fail"
+        with self.assertRaises(ValueError):
+            self.assess(disposition=record)
+        self.snapshot["checks"]["ci"] = "pass"
+        result = self.assess(disposition=record)
+        self.assertEqual(result["findings"], [])
+        self.assertEqual(result["dispositions"][0]["finding"]["id"], finding["id"])
+        self.assertEqual(self.assess()["dispositions"], result["dispositions"])
+        with self.assertRaises(ValueError):
+            self.assess(disposition=record)
+
+    def test_same_head_intent_change_needs_new_approval(self):
+        self.snapshot.update(approvals=["peer"], approval_ids={"peer": 4}, intent_id="a"*64)
+        self.assertTrue(self.assess()["ready"])
+        self.snapshot.update(intent_id="b"*64)
+        result = self.assess()
+        self.assertEqual(result["revision"]["reapproval"], "intent_changed")
+        self.assertFalse(result["ready"])
+        self.assertFalse(self.assess()["ready"])
+        self.snapshot.update(approval_ids={"peer": 9})
+        self.assertTrue(self.assess()["ready"])
+
+    def test_same_head_base_change_does_not_reuse_approval(self):
+        self.snapshot.update(approvals=["peer"])
+        self.assertTrue(self.assess()["ready"])
+        self.git("checkout", "-b", "target", self.base)
+        self.snapshot["base"] = self.change("edit\n", "other.txt")
+        self.assertFalse(self.assess()["ready"])
+        self.assertFalse(self.assess()["ready"])
+
+    def test_reobserved_on_new_head_cannot_claim_fixed_there(self):
+        self.setup_issue()
+        first = self.assess()["findings"][0]
+        self.snapshot["head"] = self.change("unrelated\n", "other.txt")
+        preview = team_model.prepare(self.repo, self.base, self.snapshot["head"])
+        report = {k: preview[k] for k in ("base", "head", "merge_base", "digest")}
+        report.update(observe_only=True, model="fixture-model", findings=[
+            {k: first[k] for k in ("path", "line", "issue", "evidence", "test", "side", "source")}])
+        self.assess(review=report)
+        same = self.assess()
+        with self.assertRaises(ValueError):
+            self.assess(disposition=dict(binding=same["disposition_binding"], items=[
+                dict(id=first["id"], decision="fixed", evidence="unrelated change passed CI")]))
+
+    def test_public_summary_uses_only_fixed_labels_and_counts(self):
+        from reviewlab import render
+        self.setup_issue()
+        report = self.assess()
+        with self.assertRaises(ValueError):
+            render.public_summary(report)
+        injection = "@anyone ![x](https://example.invalid/) <!-- -->"
+        report.update(source="github", reasons=[injection])
+        report["quorum"]["voters"] = [injection]
+        report["findings"][0]["issue"] = injection
+        report["checks"][injection] = "unknown"
+        report["pending"].append("unknown:" + injection)
+        text = render.public_summary(report)
+        self.assertNotIn("anyone", text)
+        self.assertNotIn("example.invalid", text)
+        self.assertIn(self.first, text)
+        self.assertIn("高风险", text)
+        self.assertIn("阻断", text)
+        self.assertIn("Orca", text)
+        with self.assertRaises(ValueError):
+            render.public_summary(dict(report, head=injection))
+
+    def test_all_seen_ids_retired_even_before_permission_granted(self):
+        self.snapshot.update(intent_id="a"*64, seen_review_ids=[9])
+        self.assess()
+        self.snapshot.update(intent_id="b"*64)
+        self.assess()
+        self.snapshot.update(approvals=["peer"], approval_ids={"peer": 9})
+        self.assertFalse(self.assess()["ready"])
+        self.snapshot.update(approval_ids={"peer": 10}, seen_review_ids=[9, 10])
+        self.assertTrue(self.assess()["ready"])
+
+    def test_known_id_cannot_move_between_heads(self):
+        self.snapshot.update(approvals=["peer"], approval_ids={"peer": 3})
+        self.assertTrue(self.assess()["ready"])
+        self.snapshot["head"] = self.change("write(3)\n")
+        self.assertFalse(self.assess()["ready"])
+        self.assertFalse(self.assess()["ready"])
+        self.snapshot["approval_ids"]["peer"] = 4
+        self.assertTrue(self.assess()["ready"])
+
+    def test_threads_missing_does_not_clear_last_blocker(self):
+        self.snapshot.update(approvals=["peer"], unresolved_threads=1)
+        self.assertIn("unresolved_threads", self.assess()["blockers"])
+        del self.snapshot["unresolved_threads"]
+        self.assertIn("discussions_unknown", self.assess()["pending"])
+        self.snapshot["unresolved_threads"] = 0
+        self.assertTrue(self.assess()["ready"])
+
+    def test_merge_archive_needs_matching_history(self):
+        self.assess()
+        self.snapshot.update(head=self.change("other()\n"), merged=True, merge_sha="c"*40)
+        with self.assertRaises(ValueError):
+            self.assess()
+
+    def test_cached_false_positive_survives_empty_import_but_not_fresh_result(self):
+        from reviewlab import batches
+        settings = dict(destination="d"*64, model="fixture-model", token_field="max_tokens")
+        cache = self.root / "cache"
+        cache.mkdir(mode=0o700)
+        def response(_):
+            return [dict(path="editor.py", line=1, side="LEFT", source="fixture-model",
+                         issue="guard", evidence="missing guard", test="verify")]
+        plan = batches.prepare(self.repo, self.base, self.first, self.rules, **settings)
+        session = batches.Session(settings, cache, plan["digest"], response)
+        first = self.assess(batch=session)
+        preview = team_model.prepare(self.repo, self.base, self.first)
+        report = {k: preview[k] for k in ("base", "head", "merge_base", "digest")}
+        report.update(observe_only=True, model="fixture-model", findings=[])
+        current = self.assess(review=report)
+        self.assess(disposition=dict(binding=current["disposition_binding"], items=[
+            dict(id=first["findings"][0]["id"], decision="false_positive", evidence="assertion passed")]))
+        self.assertEqual(self.assess(batch=session)["findings"], [])
+        for cached in cache.glob("*.json"):
+            cached.unlink()
+        self.assertIn("open_findings", self.assess(batch=session)["blockers"])

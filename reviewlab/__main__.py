@@ -7,7 +7,7 @@ import sqlite3
 import subprocess
 import sys
 
-from . import demo, flow, gate, github, gitdiff, outcomes, render, repair, steward
+from . import batches, demo, flow, gate, github, gitdiff, outcomes, render, repair, steward
 from .model import unique
 from .pipeline import read_json
 
@@ -22,6 +22,7 @@ def parser():
     sources = run.add_mutually_exclusive_group(required=True)
     sources.add_argument("--github", help="只读访问 GitHub.com，填写 owner/repo")
     sources.add_argument("--snapshot", type=Path, help="本地可信采集器提供的离线 JSON 快照")
+    run.add_argument("--use-gh", action="store_true", help="可信本机使用已登录 gh 核对讨论及 Actions")
     run.add_argument("--pr", type=int, help="GitHub PR 编号")
     run.add_argument("--expect-head", help="事件携带的候选完整 SHA，改变则中止")
     run.add_argument("--expect-base", help="事件携带的基线完整 SHA，改变则中止")
@@ -31,6 +32,10 @@ def parser():
     model = run.add_mutually_exclusive_group()
     model.add_argument("--review-report", type=Path, help="导入团队模型报告，只提供发现，不抵消检查")
     model.add_argument("--send-approved", help="手动指定已预览的完整请求摘要，发送一次模型请求，可能计费")
+    model.add_argument("--disposition", type=Path, help="经核实的处置 JSON，需绑定当前发现、版本及可信历史")
+    model.add_argument("--batch-preview", action="store_true", help="完整分批预览，不请求模型")
+    model.add_argument("--batch-approved", help="人工核对整套预览后指定本轮清单摘要")
+    run.add_argument("--batch-cache", type=Path, help="受信控制端专用的仓外私有缓存目录")
     run.add_argument("--history", type=Path, help="可选私有 SQLite 历史库，保存在被评审仓库外")
     run.add_argument("--require-ready", action="store_true", help="未满足合并条件时返回退出码 1")
     run.add_argument("--json", action="store_true")
@@ -67,17 +72,36 @@ def run(args):
     if args.history:
         root = Path(args.repo).resolve()
         gate.require(not args.history.resolve().is_relative_to(root), "评审历史需放在目标仓库外部")
+    gate.require(not args.use_gh or args.github, "--use-gh 仅用于 GitHub")
     if args.github is not None:
-        snapshot = github.fetch_snapshot(args.github, args.pr, policy)
+        snapshot = github.fetch_snapshot(args.github, args.pr, policy, use_gh=args.use_gh)
         source = "github"
     else:
         snapshot = gate.validate_snapshot(read_json(args.snapshot))
         source = "synthetic" if snapshot.get("source") == "synthetic" else "snapshot"
+    gate.require(bool(args.batch_cache) == (args.batch_approved is not None), "分批发送须单独指定私有缓存目录")
+    batch = None
+    if args.batch_preview or args.batch_approved is not None:
+        gate.require(args.expect_base == snapshot["base"] and args.expect_head == snapshot["head"]
+                     and not snapshot["merged"] and not snapshot.get("closed"),
+                     "分批审查必须固定未关闭 PR 的 --expect-base 及 --expect-head")
+        if args.batch_preview:
+            gate.require(args.out and not args.out.resolve().is_relative_to(Path(args.repo).resolve())
+                         and not args.require_ready, "预览须写入仓库外独立 --out，不能用作门禁")
+            plan = batches.prepare(args.repo, snapshot["base"], snapshot["head"], policy,
+                                   source="provider", intent_id=snapshot.get("intent_id"), **batches.settings())
+            with os.fdopen(os.open(args.out, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "wb") as stream:
+                stream.write(batches.encode(plan))
+            print(json.dumps(batches.manifest(plan), ensure_ascii=False) if args.json else batches.markdown(plan))
+            return 0 if plan["covered"] else 1
+        gate.require(args.history is not None, "分批调用须保存独立评审历史")
+        options = batches.settings()
+        batch = batches.ProviderSession(options, args.batch_cache, args.batch_approved)
     review = read_json(args.review_report) if args.review_report else None
     gate.require(args.review_report is None or isinstance(review, dict), "请提供有效的模型意见对象")
     report = flow.assess(args.repo, snapshot, policy, history=args.history,
-                         source=source,
-                         review=review,
+                         source=source, use_gh=args.use_gh, batch=batch,
+                         review=review, disposition=read_json(args.disposition) if args.disposition else None,
                          approved=args.send_approved, expected_head=args.expect_head, expected_base=args.expect_base)
     text = json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False)
     if args.out:
@@ -85,7 +109,7 @@ def run(args):
                        "w", encoding="utf-8") as stream:
             stream.write(text + "\n")
     print(text if args.json else render.markdown(report))
-    return int(args.require_ready and not report["ready"])
+    return int(report.get("incomplete_review", False) or (args.require_ready and not report["ready"]))
 
 
 def main(argv=None):

@@ -118,3 +118,34 @@ class GateTests(unittest.TestCase):
         md = render.markdown(r)
         for raw in ["![x]", "@org", "<tag>"]:
             self.assertNotIn(raw, md)
+
+    def test_missing_fork_never_counts_author(self):
+        del self.s["fork"]
+        for path, approvals in (("docs/usage.md", []), ("auth/check.py", ["peer"])):
+            with self.subTest(path=path):
+                self.c["paths"] = [path]
+                self.s.update(approvals=approvals)
+                result = self.result()
+                self.assertFalse(result["ready"])
+                self.assertFalse(result["quorum"]["author_counts"])
+
+    def test_discussions_and_round_cap(self):
+        self.s.update(approvals=["peer"], unresolved_threads=1)
+        self.assertIn("unresolved_threads", self.result()["blockers"])
+        self.s.update(unresolved_threads=None)
+        self.assertIn("discussions_unknown", self.result()["pending"])
+        self.s.update(unresolved_threads=0)
+        self.assertTrue(self.result()["ready"])
+        with self.assertRaises(ValueError):
+            gate.validate_policy(dict(self.cfg, max_rounds=4))
+
+    def test_shared_approval_id_rejected(self):
+        self.s.update(approvals=["one", "two"], approval_ids={"one": 7, "two": 7})
+        with self.assertRaises(ValueError):
+            self.result()
+
+    def test_simulation_cannot_supply_or_claim_pass(self):
+        self.s.update(approvals=["peer"])
+        result = gate.decide(self.s, self.c, self.cfg, review_origin="simulation")
+        self.assertEqual(result["checks"]["ai-review"], "unknown")
+        self.assertFalse(result["ready"])

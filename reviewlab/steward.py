@@ -27,7 +27,7 @@ def tasks(report):
     if "merge_conflict" in report["blockers"]:
         queue.append({"action": "resolve_conflicts",
                       "detail": "在独立副本对齐目标分支，检查冲突两侧意图，解决后重跑必要检查。"})
-    if report["findings"] or "changes_requested" in report["blockers"]:
+    if report["findings"] or {"changes_requested", "unresolved_threads"} & set(report["blockers"]):
         queue.append({"action": "address_feedback", "detail": "核实审查意见与复现步骤，逐项补充修改或反证。"})
     if set(report["blockers"]) & {"conflict_marker", "security_alert", "scan_incomplete"}:
         queue.append({"action": "inspect_diff", "detail": "核查安全信号与扫描范围，不能用人工票覆盖阻断。"})

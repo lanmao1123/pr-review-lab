@@ -1,6 +1,6 @@
 # 从 GitHub.com 读取 PR 快照
 
-`reviewlab.github.fetch_snapshot(repository, number, policy)` 用 GitHub REST API 观察一条 PR。它只发送 GET 请求，不下载或执行补丁，不发评论、不投票、不合并。快照供本地评估使用。即使本地条件全部满足，仍应由托管平台执行实际分支保护和审批规则。
+`reviewlab.github.fetch_snapshot(repository, number, policy)` 用 GitHub REST API 观察一条 PR。默认 REST 客户端只发送 GET 请求，不下载或执行补丁，不发评论、不投票、不合并。快照供本地评估使用。即使本地条件全部满足，仍应由托管平台执行实际分支保护和审批规则。
 
 ## 先离线验证
 
@@ -40,7 +40,7 @@ print(snapshot["head"], snapshot["checks"])
 | `approvals` | [审查记录](https://docs.github.com/en/rest/pulls/reviews#list-reviews-for-a-pull-request)按时间正序处理，使用账号 ID 去重，登录名统一小写。批准必须针对当前 `head`，排除作者、机器人及不合资格者。普通评论和未提交的审查不改变投票。 |
 | `changes_requested` | 所有非作者、非机器人的未解除驳回均保留，包括名单外账号和旧版本的驳回。推送新提交、补充评论不会清除异议。该人对当前版本重新批准，或出现对应的后续 `DISMISSED` 才清除。 |
 | `checks` | 仅采集目标仓库在当前 `head` 上的 Check Runs。精确同名记录唯一、数字 App ID 匹配、`head_sha` 一致且 `completed/success` 才为 `pass`。失败、取消、超时等为 `fail`，排队或运行中为 `pending`。缺失、来源未绑定或不符、重跑后出现同名多条、跳过、过期和中性结论都为 `unknown`。 |
-| `mergeable`、`merge_sha` | [GitHub 的可合并状态](https://docs.github.com/en/rest/pulls/pulls#get-a-pull-request)为 `null` 时仍待计算。`true` 仅说明 Git 能合并，平台仍可能禁止操作。只有 `merged=true` 才记录实际合并结果，合并前的测试 SHA 会被丢弃。 |
+| `mergeable`、`merge_sha` | [GitHub 的可合并状态](https://docs.github.com/en/rest/pulls/pulls#get-a-pull-request)为 `null` 时仍待计算。`true` 仅说明 Git 能合并，平台仍可能禁止操作。只有 `merged=true` 才记录实际合并结果，合并前仅用测试 SHA 复核工作流，不作为合并结果。 |
 
 ## 上线前要核对的边界
 
@@ -88,3 +88,23 @@ PR 临时合并提交不能当作最终合并记录。参见 [GitHub 事件语�
 在 Git 仓库根目录运行 `python3 -m tools.self_verify` 检查暂存区的全部对象。子目录调用会失败，避免漏扫同级文件。未暂存文件不在这个命令的范围内。在干净的 Actions 检出中，暂存区对应被测提交。扫描包含测试和文档，输出按类别聚合，拒绝非常规文件、非 UTF-8、超限输入、疑似凭据、未审查的依赖声明和若干危险 Python 调用。只探测静态语法和已知模式，不做完整数据流分析，无法识别所有动态调用或凭据格式。源码 ZIP 没有索引，在解压目录运行离线测试和回放即可。
 
 本地差异门禁检查新增行中的敏感格式和字面量赋值。外发还核对文件名、上下文、删除行及超长不透明字符串。合法散列、引用表达式与文档链接仍需人工查看，自动检查不授予外发权限。
+
+### 受信本机复查
+
+在独立受信的工具安装中使用 `--use-gh`，要求本机另装 gh 并已登录。Python 进程不从 gh 提取令牌。除 REST 只读采集外，gh 执行固定的 GraphQL 查询核对讨论状态。超过 100 条线程或版本不一致时退出，交维护者复核。仅用 REST 时，明确没有行内讨论记为 0，否则状态待确认。作者身份和账号权限仍须结合团队记录确认。
+
+[自检策略样例](../examples/github/self-gate.json) 绑定本仓两类事件、工作流 ID、路径和审核过的文件对象 ID。需从维护者保管的可信版本取用。其他仓库不要照搬这些 ID。通用默认策略保留未绑定状态。对于 GitHub Actions，即使配置 App ID 15368，也必须核实来源才能判为通过。控制端逐项检查执行仓库和事件、套件和任务关联、脚本对象、日志中唯一的版本记录。PR 还要核对父提交及共同祖先。重跑、重复、缺失、来源不符或日志不可读均不能用于放行。当前适配器仅处理同仓首次运行和符合本仓日志协议的工作流。候选代码可以改变测试本身，生产环境仍需独立受控的检查基础设施。
+
+```sh
+python3 -m reviewlab run --repo TARGET --github OWNER/REPO --pr NUMBER --use-gh \
+  --expect-base BASE_SHA --expect-head HEAD_SHA --policy TRUSTED_POLICY \
+  --history PRIVATE_DB --out NEW_REPORT --require-ready
+```
+
+报告中的 `action_receipts` 分开保留每个任务的 URL、运行编号和实际执行对象。`merge_sha` 仅来自实际合并。Gitea 或 GitLab 继续通过受信采集器提供快照，按各自的流水线身份、执行提交和审批规则独立验证。
+
+### 本仓检查的信任边界
+
+自检先从事件提交对象取出独立加载脚本，用 `python3 -I -S` 启动。加载器只提取指定的验证文件到检出目录之外，隔离候选包和环境中的 Python 搜索路径。版本验证、静态扫描和候选测试分开执行。控制端另行核对工作流、加载器和依赖的固定 Git 对象 ID，核对独立任务及父运行的仓库、提交、分支、事件、轮次、关联 URL 和结果。父运行失败时，即使其中某任务成功也不能记作必需检查通过。失败任务有完整证据时仍可定位失败。变更验证文件后必须经独立复核更新受信策略，旧版执行记录不能代替新检查。
+
+gh 客户端按响应字节上限读取，不输出上游错误。作者权限接口返回 403 或 404 时无法证明资格，作者席位不计。平台合并后不再验证历史临时对象，当前检查为未知。历史库仅归档同一候选提交的合并前证据，并单独保存真实合并号，适用于 squash 和目标分支在合并后继续前移。
