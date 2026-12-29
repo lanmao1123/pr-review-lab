@@ -1,7 +1,7 @@
 """Read Git objects only. Never run tests, hooks or scripts from a candidate tree."""
 import re
 
-from . import gitdiff, team_model
+from . import gitdiff, safety
 from .gate import LEVELS, classify, matches, policy_id, require
 
 _GUARD = re.compile(r"^\s*(?:if\b|unless\b|assert\b|guard\b|require\s*\(|throw\b)")
@@ -44,7 +44,7 @@ def _scan_file(repo, diff, path, rules):
             signals.add("scan_incomplete")
             continue
         side, body = ("added" if line[0] == "+" else "removed"), line[1:]
-        if side == "added" and team_model.SENSITIVE.search(body):
+        if side == "added" and safety.sensitive(body):
             signals.add("security_alert")
         if side == "added" and _MARKER.match(body):
             signals.add("conflict_marker")

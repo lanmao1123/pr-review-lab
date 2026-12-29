@@ -73,3 +73,18 @@ python3 -m reviewlab run --repo . --github lanmao1123/pr-review-lab --pr 1
 5. 实测故意失败的 CI、同名错误来源、旧提交批准、缺少一票、冲突和修复后复查。将模板与策略交给专门维护者审核。来自 PR 的工作流本身可能被改写，不建议仅靠该模板作强制安全边界。有此要求时请在独立可信控制端运行同一 CLI，配合平台原生分支保护。若使用合并队列，还要在合并组上独立验证最终集成结果。
 
 模板不启用特权事件，也不会把公开 PR 交给开发机常驻 runner。参考 [GitHub Actions 安全使用](https://docs.github.com/en/actions/reference/security/secure-use) 和 [受保护分支](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches)。
+
+## ReviewLab 自身的检查
+
+本项目单独启用 [self-verify.yml](../.github/workflows/self-verify.yml)，仅在本公开实验仓的 GitHub 托管 runner 上运行。消费方示例仍只在 examples 下。两个任务只读 contents，固定 [checkout 提交](https://github.com/actions/checkout/commit/3d3c42e5aac5ba805825da76410c181273ba90b1)，不保留 Git 凭据，不访问付费模型，不发布评论或批准。运行待测代码的任务不接收模型或平台写入凭据。
+
+| 事件 | 检查名 | 日志中可核对的对象 |
+| --- | --- | --- |
+| 向 `feat/portable-review-workflow` 或 `verify/**` 推送 | `ci`、`security` | 检出的提交等于事件 after 和 GITHUB_SHA。单独的 push 无法确定 PR 的目标分支 |
+| 面向 main 或 `verify/**` 的普通 PR | `ci-merge`、`security-merge` | 检出的临时合并提交等于 GITHUB_SHA。按顺序验证两个父提交为 base、head，另算唯一 merge_base |
+
+PR 临时合并提交不能当作最终合并记录。参见 [GitHub 事件语义](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request)。规则接入时还须核对工作流来源、事件、执行对象、实际运行步骤和本轮 PR 版本。自检本身会随候选修改，不能用它证明候选工作流可信。
+
+在 Git 仓库根目录运行 `python3 -m tools.self_verify` 检查暂存区的全部对象。子目录调用会失败，避免漏扫同级文件。未暂存文件不在这个命令的范围内。在干净的 Actions 检出中，暂存区对应被测提交。扫描包含测试和文档，输出按类别聚合，拒绝非常规文件、非 UTF-8、超限输入、疑似凭据、未审查的依赖声明和若干危险 Python 调用。只探测静态语法和已知模式，不做完整数据流分析，无法识别所有动态调用或凭据格式。源码 ZIP 没有索引，在解压目录运行离线测试和回放即可。
+
+本地差异门禁检查新增行中的敏感格式和字面量赋值。外发还核对文件名、上下文、删除行及超长不透明字符串。合法散列、引用表达式与文档链接仍需人工查看，自动检查不授予外发权限。

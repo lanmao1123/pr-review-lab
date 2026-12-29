@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 import tempfile
 
-from . import gitdiff, model, steward, team_model
+from . import gitdiff, model, safety, steward, team_model
 from .gate import policy_id, require, SHA
 
 PROMPT = (
@@ -49,7 +49,7 @@ def prepare(repo, report, diagnosis=""):
         target = [team_model.patch_for(repo, other, p) for p in paths if p in other["paths"]]
     content = json.dumps({"checks": report["blockers"], "diagnosis": diagnosis, "findings": hints,
                           "candidate": changes, "base_changes": target}, ensure_ascii=False, indent=2)
-    require(len(content.encode()) <= 32768 and not team_model.SENSITIVE.search(content),
+    require(len(content.encode()) <= 32768 and not safety.unsafe_outbound(content),
             "修复上下文过大或含敏感内容，未发送")
     request["messages"] = [{"role": "system", "content": PROMPT}, {"role": "user", "content": content}]
     preview.pop("digest")
@@ -70,7 +70,7 @@ def _patch(raw, key):
         require(isinstance(content, dict) and set(content) == {"patch"}, "格式无效")
         text = content["patch"]
         require(isinstance(text, str) and text and len(text.encode()) <= 65536
-                and not team_model.SENSITIVE.search(text) and key not in text
+                and not safety.unsafe_outbound(text) and key not in text
                 and all(c.isprintable() or c in "\n\r\t" for c in text)
                 and not re.search(r"(?m)^(?:new |deleted |old mode|rename |copy |GIT binary|"
                                   r"Binary files|(?:---|\+\+\+) /dev/null|index .+ (?:120000|160000))", text),

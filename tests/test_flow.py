@@ -243,7 +243,7 @@ class FlowTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 repair.suggest(self.repo, dict(r, blockers=[reason]))
         with self.assertRaises(ValueError):
-            repair.suggest(self.repo, r, diagnosis="authorization: Bearer example-value")
+            repair.suggest(self.repo, r, diagnosis=" ".join(("authorization:", "Bearer", "example-value")))
         other = self.change("different\n", "policy.json")
         bad_patch = self.git("diff", self.first, other) + "\n"
         out = self.root / "out.patch"

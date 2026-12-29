@@ -268,7 +268,7 @@ class GitHubTests(unittest.TestCase):
 
     def test_token_fallback_and_anonymous_mode(self):
         del os.environ["GH_TOKEN"]
-        self.auth = "Bearer synthetic-fallback"
+        self.auth = "Bearer " + os.environ["GITHUB_TOKEN"]
         self.fetch()
         del os.environ["GITHUB_TOKEN"]
         self.auth = None

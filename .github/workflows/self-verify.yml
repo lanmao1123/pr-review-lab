@@ -1,0 +1,61 @@
+name: ReviewLab self-verification
+"on":
+  push:
+    branches: ['feat/portable-review-workflow', 'verify/**']
+  pull_request:
+    branches: ['main', 'verify/**']
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    name: ${{ github.event_name == 'push' && 'ci' || 'ci-merge' }}
+    if: github.repository == 'lanmao1123/pr-review-lab'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ github.sha }}
+      - name: Test the engine and replay both review loops offline
+        env:
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_HEAD: ${{ github.event.after }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 -m tools.self_verify --revision
+          python3 -m unittest discover -v
+          python3 lab.py demo
+          python3 cr.py
+          python3 -m reviewlab demo
+          python3 -m reviewlab outcomes demo
+
+  security:
+    name: ${{ github.event_name == 'push' && 'security' || 'security-merge' }}
+    if: github.repository == 'lanmao1123/pr-review-lab'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ github.sha }}
+      - name: Scan tracked files, Python calls and dependencies
+        env:
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_HEAD: ${{ github.event.after }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 -m tools.self_verify --revision
+          python3 -m tools.self_verify

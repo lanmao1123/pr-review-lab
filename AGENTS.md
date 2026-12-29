@@ -17,3 +17,5 @@
 - 通用入口为 `python3 -m reviewlab` 或 `python3 cr.py run`，策略在 `data/gate.json`。保留原来的教学入口和独立的校准基线。改动通用流程后追加运行 `python3 -m reviewlab demo` 与 `python3 -m reviewlab outcomes demo`。
 - GitHub 适配器只读，其他平台接入受信快照。候选代码和候选策略不得在持有凭据的控制进程执行。外部报告只补充发现，不能充当有效批准。修复预览独立确认，使用临时对象库检查，不回写目标仓库。CI 模板只放在 examples 下。
 - 仅将合成案例纳入测试。用户仓库快照、SQLite 历史、候选补丁、线上归因、真实模型配置和私有报告不得提交。外循环的校准、盲测与采纳相互独立。
+
+- 本仓自检使用 `.github/workflows/self-verify.yml`，消费方模板保留在 examples。提交前用 `python3 -m tools.self_verify` 检查暂存区。push 的 head 与 PR 的临时合并结果分别核对，不能混用。安全规则变更同时验证本地门禁和外发预检。
