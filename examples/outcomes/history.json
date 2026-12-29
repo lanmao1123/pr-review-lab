@@ -19,7 +19,14 @@
       },
       "review_source": "report",
       "findings": [],
-      "signal_terms_id": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+      "signal_terms_id": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "source": "synthetic",
+      "prediction": {
+        "base": "051f7c2c51101970a9ae33158135b410d7c5207a",
+        "head": "2449142f9314f42a03da408d1b56729f3b822ce8",
+        "source": "report",
+        "findings": []
+      }
     },
     {
       "repository": "sample/batch-store",
@@ -40,7 +47,14 @@
       },
       "review_source": "report",
       "findings": [],
-      "signal_terms_id": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+      "signal_terms_id": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "source": "synthetic",
+      "prediction": {
+        "base": "e9163becddc3ede7d3a70acaed034d52be9d2bf9",
+        "head": "6df7311b9ddd6d039f5033f9ea67b2241ab33205",
+        "source": "report",
+        "findings": []
+      }
     },
     {
       "repository": "sample/batch-store",
@@ -67,7 +81,20 @@
           "line": 21
         }
       ],
-      "signal_terms_id": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+      "signal_terms_id": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "source": "synthetic",
+      "prediction": {
+        "base": "1e8f68acc7431609e6974bd5849631775ed28bb0",
+        "head": "bc967813ad024a7cec801a8841aa516ba3a645af",
+        "source": "report",
+        "findings": [
+          {
+            "issue": "truncation",
+            "path": "legacy/format.py",
+            "line": 21
+          }
+        ]
+      }
     },
     {
       "repository": "sample/batch-store",
@@ -94,7 +121,20 @@
           "line": 33
         }
       ],
-      "signal_terms_id": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+      "signal_terms_id": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "source": "synthetic",
+      "prediction": {
+        "base": "1298601ddd188174e9b4e984d17c91b3f7a49832",
+        "head": "17bce59da66f282f08b43cef4854993ed55c1de1",
+        "source": "report",
+        "findings": [
+          {
+            "issue": "duplicate_flush",
+            "path": "storage/flush.py",
+            "line": 33
+          }
+        ]
+      }
     },
     {
       "repository": "sample/batch-store",
@@ -115,7 +155,14 @@
       },
       "review_source": "report",
       "findings": [],
-      "signal_terms_id": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+      "signal_terms_id": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "source": "synthetic",
+      "prediction": {
+        "base": "b894f7ae662de2e0d40d003073c95d41c06283d5",
+        "head": "5f46bd18a0897335146858d070b6282ea98bc79e",
+        "source": "report",
+        "findings": []
+      }
     },
     {
       "repository": "sample/batch-store",
@@ -142,7 +189,20 @@
           "line": 13
         }
       ],
-      "signal_terms_id": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+      "signal_terms_id": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "source": "synthetic",
+      "prediction": {
+        "base": "12ae60d9861479e2bc0b7e5137052e6105c3e119",
+        "head": "b005635f6dfa8f15c8172cc331fd8bca10901e26",
+        "source": "report",
+        "findings": [
+          {
+            "issue": "missing_default",
+            "path": "legacy/theme.py",
+            "line": 13
+          }
+        ]
+      }
     }
   ],
   "releases": [

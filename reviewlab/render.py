@@ -30,6 +30,12 @@ MESSAGES = {"incomplete_review": "分批审查存在缺口或未完成",
             "empty_diff": "缺少补丁"}
 
 
+CHECK_REASONS = {"receipt_unavailable": "无法获取工作流证据", "missing_check": "缺少必需任务",
+                 "mixed_event_runs": "同一事件的任务来自不同运行或复用了任务编号",
+                 "incomplete_event": "同一事件的任务证据不完整", "duplicate_check": "同名检查重复",
+                 "invalid_receipt": "工作流执行证据不匹配", "unverified_workflow": "未验证工作流来源"}
+
+
 def reason(value):
     code, _, name = value.partition(":")
     if name and code in {"failed", "unknown", "pending"}:
@@ -50,7 +56,8 @@ def batch_progress(coverage):
 
 def markdown(r):
     q, rev = r["quorum"], r["revision"]
-    out = [f"## {plain(r['repository'])} #{r['number']} · {LABELS[r['status']]}",
+    label = "模拟 · " if r.get("history_mode") == "simulation" else ""
+    out = [f"## {label}{plain(r['repository'])} #{r['number']} · {LABELS[r['status']]}",
            "", f"来源 {SOURCES[r['source']]} · 基线 \x60{r['base'][:12]}\x60 · 候选 \x60{r['head'][:12]}\x60"
            f" · 第 {rev['round']} 轮 · {MODES[rev['mode']]}（{CAUSES[rev['reapproval']]}）",
            "", f"**{RISKS[r['risk']]}风险**　{plain('，'.join(r['reasons']))}",
@@ -58,6 +65,8 @@ def markdown(r):
            f"有效独立复核 {len(q['voters'])} / 至少 {q['reviews_needed']}，还缺 {q['missing']}。",
            "", "| 必需检查 | 当前提交 |", "| --- | --- |"]
     out.extend(f"| {plain(name)} | {STATES[state]} |" for name, state in r["checks"].items())
+    for name, code in r.get("check_reasons", {}).items():
+        out.extend(["", plain(name) + " · " + CHECK_REASONS.get(code, "检查来源未证实")])
     for title, key in (("阻断", "blockers"), ("等待", "pending")):
         if r[key]:
             out.extend(["", f"**{title}**　" + "、".join(map(reason, r[key]))])
@@ -92,7 +101,8 @@ def public_summary(report):
     """Publish counts and known labels only. Do not interpolate PR, actor or model text."""
     from .gate import require
     q = report["quorum"]
-    require(report["source"] == "github" and report.get("review_origin") != "simulation"
+    require(report["source"] == "github" and report.get("history_mode") != "simulation"
+            and report.get("review_source") != "simulation" and report.get("review_origin") != "simulation"
             and report["risk"] in RISKS and report["status"] in LABELS
             and all(re.fullmatch("[a-f0-9]{40}", report[k]) for k in ("base", "head"))
             and type(q["author_counts"]) is bool

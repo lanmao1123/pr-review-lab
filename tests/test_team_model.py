@@ -245,6 +245,7 @@ class TeamModelTests(unittest.TestCase):
         for envelope in ({"choices": [choice, choice]}, {"choices": [choice], "error": "failed"},
                          {"choices": [dict(choice, finish_reason="length")]},
                          {"choices": [dict(choice, finish_reason=None)]},
+                         {"choices": [{"message": choice["message"]}]},
                          {"choices": [{"message": dict(choice["message"], refusal="refused")}]},
                          {"choices": [{"message": {"content": '{"findings":[],"findings":[]}'}}]}):
             with self.assertRaises(ValueError):

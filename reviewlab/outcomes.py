@@ -80,7 +80,9 @@ def _merged(raw):
     row = _fields(raw, "repository number base head merge_sha merged risk policy_id change findings",
                   "合并记录", extra=True)
     _require(row["merged"] is True and raw.get("status", "merged") == "merged"
-             and raw.get("complete", True) is True and _text(row["repository"])
+             and raw.get("complete", True) is True and raw.get("incomplete_review", False) is False
+             and raw.get("history_mode", "trusted") == "trusted" and raw.get("review_origin") != "simulation"
+             and _text(row["repository"])
              and gate.REPO.fullmatch(row["repository"]) and row["repository"].split("/")[1] not in (".", "..")
              and type(row["number"]) is int and row["number"] > 0, "需明确仓库、PR 号和已合入的完整报告")
     shas = [row[k] for k in ("base", "head", "merge_sha")]
@@ -96,9 +98,17 @@ def _merged(raw):
     for path in change["paths"]:
         _require("\\" not in path and ":" not in path
                  and not set(path.split("/")) & {"", "..", "."}, "需使用仓库内相对路径")
+    row["source"] = raw.get("source", "unknown")
+    _require(row["source"] in ("github", "snapshot", "synthetic", "unknown"), "未知采集来源")
     row["review_source"] = raw.get("review_source", "unavailable")
     _require(row["review_source"] in ("report", "live", "check", "unavailable"), "未知审查来源")
     row["findings"] = _findings(row["findings"], change, extra=True)
+    if raw.get("prediction") is not None:
+        prediction = _fields(raw["prediction"], "base head source findings", "处置前预测")
+        _require(prediction["base"] == row["base"] and prediction["head"] == row["head"]
+                 and prediction["source"] in ("live", "report"), "处置前预测与合并候选不符")
+        prediction["findings"] = _findings(prediction["findings"], change, extra=True)
+        row["prediction"] = prediction
     return row
 
 
@@ -122,20 +132,34 @@ def register(*batches):
         seen_commit.update(commits)
         reports[repo, row["merge_sha"]] = row
     for row in ledger["releases"]:
-        _fields(row, "repository release published_at merges", "发布")
+        suffix = " test_artifact" if isinstance(row, dict) and "test_artifact" in row else ""
+        _fields(row, "repository release published_at merges" + suffix, "发布")
         key = row["repository"], row["release"]
         _require(all(map(_text, key)) and key not in releases, "发布缺少仓库、版本或版本重复")
         _time(row["published_at"])
         _list(row["merges"], "merges")
         _require(all((row["repository"], sha) in reports for sha in row["merges"]),
                  "发布引用了未知的仓库或合并提交")
+        if "test_artifact" in row:
+            record = _fields(row["test_artifact"], "prerelease pr fix_sha target_sha sha256", "测试制品")
+            report = reports[row["repository"], row["merges"][0]]
+            _require(len(row["merges"]) == 1 and record["prerelease"] is True
+                     and type(record["pr"]) is int and record["pr"] == report["number"]
+                     and record["fix_sha"] == report["head"] and record["target_sha"] == report["merge_sha"]
+                     and _text(record["sha256"]) and re.fullmatch("[a-f0-9]{64}", record["sha256"]),
+                     "测试制品必须绑定单一 PR 的修复、合并提交和制品摘要")
         releases[key] = row
     for row in ledger["events"]:
-        _fields(row, "id repository release kind observed_at evidence", "结果")
+        suffix = " simulated" if isinstance(row, dict) and "simulated" in row else ""
+        _fields(row, "id repository release kind observed_at evidence" + suffix, "结果")
         key = row["repository"], row["release"]
         _require(all(map(_text, key)) and key in releases and row["kind"] in KINDS and _text(row["id"])
                  and row["id"] not in events and _text(row["evidence"]), "结果重复、发布未知或种类、证据错误")
         _require(_time(row["observed_at"]) >= _time(releases[key]["published_at"]), "结果时间早于发布")
+        if "simulated" in row:
+            _require(type(row["simulated"]) is bool, "模拟标记须为布尔值")
+        if "test_artifact" in releases[key]:
+            _require(row.get("simulated") is True, "测试注入必须显式标为模拟")
         events[row["id"]] = row
     ids, assignments, groups = set(), {}, {}
     for row in ledger["cases"]:
@@ -190,6 +214,8 @@ def trace(ledger, repository=None, release=None):
                              events=linked, case_id=label["case_id"] if linked else None,
                              reviewer=label["reviewer"] if linked else None,
                              rationale=label["rationale"] if linked else None))
+            if "test_artifact" in item:
+                rows[-1]["test_artifact"] = item["test_artifact"]
         if pending:
             rows.append(dict(repository=repo, release=version, unattributed=[events[i] for i in sorted(pending)]))
     _require(rows or not (release or repository), "未找到匹配的发布")
@@ -264,9 +290,9 @@ def _predictions(snapshot, ledger, batch):
     reports = _report_index(ledger)
     cases = {c["case_id"]: reports[c["repository"], c["merge_sha"]] for c in ledger["cases"]}
     if batch is None:
-        _require(all(r["review_source"] in ("report", "live") for r in cases.values()),
-                 "合入报告仅含检查状态或缺少审查来源，请提供完整的审查器结果批次")
-        return "at_merge", {k: r["findings"] for k, r in cases.items()}
+        _require(all("prediction" in r and r["review_source"] in ("report", "live") for r in cases.values()),
+                 "缺少处置前预测或缺少审查来源，请提供独立的完整审查器结果批次")
+        return "at_merge", {k: r["prediction"]["findings"] for k, r in cases.items()}
     _fields(batch, "dataset_id version split reviewer_version results", "审查器结果批次")
     _require(_header(batch) == _header(snapshot) and _text(batch["reviewer_version"])
              and batch["reviewer_version"] != "at_merge" and isinstance(batch["results"], list),
@@ -284,10 +310,19 @@ def _predictions(snapshot, ledger, batch):
     return batch["reviewer_version"], predictions
 
 
+def _stratum(report, linked):
+    if report["source"] == "synthetic":
+        return "synthetic:simulated"
+    kinds = {("simulated" if e["simulated"] else "observed") if "simulated" in e else "unspecified"
+             for e in linked}
+    return report["source"] + ":" + (kinds.pop() if len(kinds) == 1 else "mixed")
+
+
 def _score(ledger, policy, predictions):
     reports = _report_index(ledger)
     events = {e["id"]: e for e in ledger["events"]}
     counts = dict.fromkeys(METRICS, 0)
+    by_source = {}
     matched, controls, false_controls = 0, 0, 0
     matrix = {expected: dict.fromkeys(RISKS, 0) for expected in RISKS}
     errors = []
@@ -311,8 +346,24 @@ def _score(ledger, policy, predictions):
         if risk != truth:
             direction = "under" if RISKS.index(risk) < RISKS.index(truth) else "over"
             counts[direction] += 1
+        # Assign each PR once. Multiple later events do not increase the sample size.
+        group = _stratum(report, [events[i] for i in case["events"]])
+        subset = by_source.setdefault(group, dict(
+            counts=dict.fromkeys(METRICS, 0), matched=0, false_controls=0,
+            denominators=dict(expected_findings=0, predicted_findings=0, controls=0, risk_cases=0)))
+        subset["matched"] += len(expected) - len(missed)
+        subset["false_controls"] += int(not expected and bool(excess))
+        subset["counts"]["misses"] += len(missed)
+        subset["counts"]["false_positives"] += len(excess)
+        if direction:
+            subset["counts"][direction] += 1
+        denominators = subset["denominators"]
+        denominators["expected_findings"] += len(expected)
+        denominators["predicted_findings"] += len(actual)
+        denominators["controls"] += int(not expected)
+        denominators["risk_cases"] += 1
         if missed or excess or direction:
-            errors.append(dict(case_id=case["case_id"], repository=case["repository"], number=case["number"],
+            errors.append(dict(stratum=group, case_id=case["case_id"], repository=case["repository"], number=case["number"],
                                base=report["base"], head=case["head"], merge_sha=case["merge_sha"],
                                change=report["change"], reviewer=case["reviewer"],
                                events=[events[i] for i in case["events"]], rationale=case["rationale"],
@@ -320,7 +371,10 @@ def _score(ledger, policy, predictions):
                                risk=risk, risk_error=direction, reasons=decision["reasons"]))
     n = len(ledger["cases"])
     predicted = matched + counts["false_positives"]
-    return dict(cases=n, counts=counts, matched=matched, recall=matched / (matched + counts["misses"]),
+    return dict(cases=n, counts=counts, matched=matched, by_source=by_source,
+                recall=matched / (matched + counts["misses"]),
+                denominators=dict(expected_findings=matched + counts["misses"], predicted_findings=predicted,
+                                  controls=controls, risk_cases=n),
                 precision=matched / predicted if predicted else None,
                 controls=controls, false_alarm_rate=false_controls / controls, risk_matrix=matrix,
                 risk_accuracy=(n - counts["under"] - counts["over"]) / n,

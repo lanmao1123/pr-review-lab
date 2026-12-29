@@ -69,7 +69,7 @@
       "reviewlab/__init__.py": "f2a903565bc0630607505f01275b3b792a44e0ef",
       "reviewlab/safety.py": "6627f1b20742509b5c7f8cfdc709043d24501a0e",
       "reviewlab/model.py": "6d0d7a24e0e7b115b756b2cfe47fa3254981602c",
-      "reviewlab/team_model.py": "8b83780321bd88c2b3e834de39badff80ae9c736",
+      "reviewlab/team_model.py": "88e8b8ed6c105cc0ac933cb99322b233d1290813",
       "tools/isolated.py": "7343e8b1c5594b1fb55411a7bdf6e80df18175df"
     },
     "events": {

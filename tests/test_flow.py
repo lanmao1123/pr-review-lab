@@ -443,10 +443,84 @@ class FlowTests(unittest.TestCase):
         preview = team_model.prepare(self.repo, self.base, self.first)
         report = {k: preview[k] for k in ("base", "head", "merge_base", "digest")}
         report.update(observe_only=True, model="fixture-model", findings=[])
-        current = self.assess(review=report)
-        self.assess(disposition=dict(binding=current["disposition_binding"], items=[
+        current = self.assess(review=report, history_mode="simulation")
+        self.assess(history_mode="simulation", disposition=dict(binding=current["disposition_binding"], items=[
             dict(id=first["findings"][0]["id"], decision="false_positive", evidence="assertion passed")]))
         self.assertEqual(self.assess(batch=session)["findings"], [])
         for cached in cache.glob("*.json"):
             cached.unlink()
         self.assertIn("open_findings", self.assess(batch=session)["blockers"])
+
+    def test_upgrade_blocks_legacy_mixed_chain_even_after_clean_looking_refresh(self):
+        import sqlite3
+        self.setup_issue()
+        real = self.assess()
+        for failed in (False, True):
+            db = self.root / f"legacy-{failed}.sqlite"
+            original = dict(real, retired_review_id=8, last_review_id=9)
+            original.pop("history_mode", None)
+            flow.save(db, None, original)
+            simulated = dict(original, review_origin="simulation", review_source="simulation",
+                             coverage={"source": "simulation"}, incomplete_review=failed)
+            if not failed:
+                simulated["findings"] = original["findings"] + [dict(original["findings"][0], issue="other")]
+            flow.save(db, 1, simulated)
+            flow.save(db, 2, dict(simulated, review_origin=None, review_source="check", coverage=None))
+            with self.subTest(failed=failed), self.assertRaisesRegex(ValueError, "迁移"):
+                flow.assess(self.repo, self.snapshot, self.rules, history=db)
+            with self.subTest(unchanged=failed), sqlite3.connect(db) as con:
+                rows = con.execute("SELECT body FROM runs ORDER BY id").fetchall()
+                self.assertEqual(len(rows), 3)
+                self.assertEqual(json.loads(rows[0][0]), original)
+
+    def test_old_single_digest_never_grants_pass_after_upgrade(self):
+        self.snapshot.update(approvals=["peer"], approval_ids={"peer": 9})
+        self.snapshot["checks"]["ai-review"] = "unknown"
+        result = self.paid()
+        self.assertTrue(result["ready"])
+        for validator in (None, "legacy"):
+            for issue in (False, True):
+                db = self.root / f"{validator}-{issue}.sqlite"
+                old = dict(result, retired_review_id=9)
+                old.pop("history_mode", None)
+                old.pop("single_validator", None)
+                if validator:
+                    old["single_validator"] = validator
+                if issue:
+                    old["findings"] = [dict(path="editor.py", line=1, side="LEFT", issue="guard",
+                                            source="fixture-model", evidence="old guard", test="verify")]
+                flow.save(db, None, old)
+                upgraded = flow.assess(self.repo, self.snapshot, self.rules, history=db)
+                self.assertEqual(upgraded["checks"]["ai-review"], "unknown")
+                self.assertEqual(bool(upgraded["findings"]), issue)
+                self.assertEqual(upgraded["quorum"]["voters"], [])
+                self.assertEqual(upgraded["retired_review_id"], 9)
+
+    def test_same_head_disposition_does_not_replace_original_prediction(self):
+        self.setup_issue()
+        first = self.assess()
+        item = first["findings"][0]
+        self.assess(disposition=dict(binding=first["disposition_binding"], items=[
+            dict(id=item["id"], decision="false_positive", evidence="verified normal control")]))
+        self.snapshot.update(merged=True, merge_sha="e"*40)
+        archived = self.assess()
+        self.assertFalse(archived["findings"])
+        merged = outcomes.register({"reports": [archived]})["reports"][0]
+        self.assertEqual(merged["prediction"]["findings"][0]["issue"], item["issue"])
+        self.assertEqual(merged["source"], "snapshot")
+
+    def test_legacy_refresh_cannot_drop_proven_open_issue_or_retired_id(self):
+        self.setup_issue()
+        db = self.root / "old-rows.sqlite"
+        record = self.assess()
+        record.pop("history_mode", None)
+        record.update(retired_review_id=8, last_review_id=10)
+        flow.save(db, None, record)
+        flow.save(db, 1, dict(record, findings=[], retired_review_id=None, last_review_id=0))
+        self.snapshot.update(approval_ids={"peer": 8})
+        upgraded = flow.assess(self.repo, self.snapshot, self.rules, history=db)
+        self.assertIn("open_findings", upgraded["blockers"])
+        self.assertEqual(upgraded["findings"], record["findings"])
+        self.assertEqual(upgraded["quorum"]["voters"], [])
+        self.assertEqual(upgraded["last_review_id"], 10)
+        self.assertEqual(upgraded["retired_review_id"], 8)

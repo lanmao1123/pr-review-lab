@@ -7,6 +7,7 @@ import re
 from .policy import DATA, load
 
 LEVELS = ("low", "normal", "high")
+SINGLE_VALIDATOR = "explicit-stop-v1"
 DEFAULT_ROLES = {"ci": "ci", "security": "security", "ai": "ai-review"}
 SHA = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 NAME = re.compile(r"[a-zA-Z0-9_][a-zA-Z0-9_.@-]{0,127}(?:\[bot\])?")
@@ -177,7 +178,8 @@ def required_checks(change, policy):
                             if any(matches(path, [pat]) for path in change["paths"])})
 
 
-def decide(s, change, policy, *, findings=(), review_origin=None, revision=None, incomplete=False):
+def decide(s, change, policy, *, findings=(), review_origin=None, single_validator=None,
+           revision=None, incomplete=False):
     """Statuses are observations of one revision. No previous pass or vote is inherited."""
     validate_snapshot(s)
     result = classify(change, policy)
@@ -186,7 +188,8 @@ def decide(s, change, policy, *, findings=(), review_origin=None, revision=None,
     ai = roles["ai"]
     if review_origin == "simulation" and checks[ai] == "pass":
         checks[ai] = "unknown"
-    if review_origin in ("single", "provider") and policy["checks"][ai] is None and checks[ai] == "unknown":
+    verified = review_origin == "provider" or (review_origin == "single" and single_validator == SINGLE_VALIDATOR)
+    if verified and policy["checks"][ai] is None and checks[ai] == "unknown":
         checks[ai] = "fail" if findings else "pass"
     votes = quorum(s, policy, result["risk"])
     hard, waiting = [], []

@@ -89,7 +89,8 @@ class OutcomesTest(unittest.TestCase):
                 history = deepcopy(self.history)
                 history["cases"][3].update(changes)
                 o.register(history)
-        self.history["reports"][3]["head"] = self.history["reports"][0]["head"]
+        duplicate = self.history["reports"][0]["head"]
+        self.history["reports"][3]["head"] = self.history["reports"][3]["prediction"]["head"] = duplicate
         with self.assertRaisesRegex(ValueError, "重复"):
             o.register(self.history)
 
@@ -232,3 +233,79 @@ class OutcomesTest(unittest.TestCase):
                                 "--candidate-findings", examples / "blind-review.json",
                                 "--calibration", outfile)["passed"])
             self.assertTrue(run("demo")["passed"])
+
+    def test_test_artifact_links_release_fix_merge_and_simulated_events(self):
+        report = self.history["reports"][0]
+        artifact = dict(prerelease=True, pr=report["number"], fix_sha=report["head"],
+                        target_sha=report["merge_sha"], sha256="b"*64)
+        release = dict(self.history["releases"][0], test_artifact=artifact, merges=[report["merge_sha"]])
+        events = [dict(self.history["events"][0], id=kind, kind=kind, simulated=True) for kind in o.KINDS]
+        evidence = dict(reports=[report], releases=[release], events=events)
+        trace = o.trace(o.register(evidence))
+        self.assertEqual(trace[0]["test_artifact"], artifact)
+        self.assertEqual(len(trace[1]["unattributed"]), len(o.KINDS))
+        for key, value in (("prerelease", False), ("pr", 99), ("target_sha", report["head"]),
+                           ("fix_sha", report["base"]), ("sha256", "invalid")):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                o.register(dict(evidence, releases=[dict(release, test_artifact=dict(artifact, **{key:value}))]))
+        for event in (self.history["events"][0], dict(events[0], simulated=False)):
+            with self.assertRaises(ValueError):
+                o.register(dict(evidence, events=[event]))
+
+    def test_incomplete_or_simulated_review_not_a_live_merge_observation(self):
+        for key, value in (("history_mode", "simulation"), ("review_origin", "simulation"),
+                           ("incomplete_review", True)):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                o.register(dict(reports=[dict(self.history["reports"][0], **{key:value})]))
+
+    def test_score_denominators_are_explicit(self):
+        for score in (self.compare()["baseline"], self.compare()["candidate"]):
+            self.assertEqual(score["denominators"], {
+                "expected_findings": score["matched"] + score["counts"]["misses"],
+                "predicted_findings": score["matched"] + score["counts"]["false_positives"],
+                "controls": score["controls"], "risk_cases": score["cases"]})
+
+    def test_false_alarm_preserved_after_disposition_and_sources_stratified(self):
+        normal = next(r for r in self.history["reports"] if r["number"] == 103)
+        predicted = deepcopy(normal["findings"])
+        self.assertTrue(predicted)
+        normal.update(source="github", findings=[], prediction=dict(
+            head=normal["head"], base=normal["base"], findings=predicted, source="report"))
+        for report in self.history["reports"]:
+            if report is not normal:
+                report["source"] = "synthetic"
+        control = next(r for r in self.history["cases"] if r["number"] == 103)
+        for event in self.history["events"]:
+            if event["id"] in control["events"]:
+                event["simulated"] = True
+        dataset = o.freeze(self.history, "mixed")["calibration"]
+        result = o.evaluate(dataset, self.baseline, self.candidate)
+        for group in ("baseline", "candidate"):
+            score = result[group]
+            self.assertEqual(score["counts"]["false_positives"], 1)
+            self.assertEqual(score["denominators"]["predicted_findings"], 1)
+            observed = score["by_source"]["github:simulated"]
+            self.assertEqual(observed["denominators"]["controls"], 1)
+            self.assertEqual(observed["counts"]["false_positives"], 1)
+            self.assertEqual(score["by_source"]["synthetic:simulated"]["denominators"]["risk_cases"], 2)
+        self.assertNotIn("prediction", json.dumps(o.inputs(dataset)))
+        self.assertNotIn("simulated", json.dumps(o.inputs(dataset)))
+        for event in self.history["events"]:
+            if event["id"] in control["events"]:
+                event["simulated"] = False
+        dataset = o.freeze(self.history, "observed")["calibration"]
+        self.assertIn("github:observed", o.evaluate(dataset, self.baseline, self.candidate)["candidate"]["by_source"])
+
+    def test_no_original_prediction_requires_separate_batch(self):
+        report = self.history["reports"][0]
+        report["source"] = "github"
+        report.pop("prediction", None)
+        dataset = o.freeze(self.history, "synthetic-1")["calibration"]
+        with self.assertRaises(ValueError):
+            o.evaluate(dataset, self.baseline, self.candidate)
+        separate = dict(self.batch, dataset_id=dataset["dataset_id"])
+        self.assertTrue(o.evaluate(dataset, self.baseline, self.candidate, baseline_findings=separate,
+                                   candidate_findings=separate)["passed"])
+        report["prediction"] = dict(head="c"*40, base=report["base"], source="live", findings=[])
+        with self.assertRaises(ValueError):
+            o.register(self.history)

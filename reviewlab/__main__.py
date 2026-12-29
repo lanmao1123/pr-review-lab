@@ -74,7 +74,7 @@ def run(args):
         gate.require(not args.history.resolve().is_relative_to(root), "评审历史需放在目标仓库外部")
     gate.require(not args.use_gh or args.github, "--use-gh 仅用于 GitHub")
     if args.github is not None:
-        snapshot = github.fetch_snapshot(args.github, args.pr, policy, use_gh=args.use_gh)
+        snapshot = github.fetch_snapshot(args.github, args.pr, policy, use_gh=args.use_gh, repo=args.repo)
         source = "github"
     else:
         snapshot = gate.validate_snapshot(read_json(args.snapshot))

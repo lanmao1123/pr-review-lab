@@ -59,7 +59,7 @@ python3 -m reviewlab outcomes import --ledger second.json --input adjudications.
 
 | 数组 | 记录的内容与检查 |
 |---|---|
-| `reports` | 从主流程 `run --out` 取得 `merged=true` 的已合并版本。按仓库、PR 号、完整 `base/head/merge_sha` 识别变更。保留 `risk`、`policy_id`、`signal_terms_id`、`change`、`review_source` 和标准化后的 `findings`。 |
+| `reports` | 从主流程 `run --out` 取得 `merged=true` 的已合并版本。按仓库、PR 号、完整 `base/head/merge_sha` 识别变更。保留 `source`、`risk`、`policy_id`、`signal_terms_id`、`change`、`review_source`、处置前 `prediction` 和标准化后的 `findings`。 |
 | `releases` | 发布方给出 `repository`、`release`、UTC 时间 `published_at` 和本次交付的合并提交列表 `merges`。每个提交必须能在同一仓库找到已合并报告。 |
 | `events` | 每条含全局唯一 `id`、`repository`、`release`、`observed_at`、`kind` 和脱敏 `evidence`。时间使用 `2026-01-02T12:00:00Z` 格式。事件时间不能早于发布。 |
 | `cases` | 复核人填写唯一 `case_id`、`repository`、`number`、`merge_sha`、`head`、事件编号列表 `events`、事件族 `group`、分组 `split`、`reviewer`、`rationale`、`expected_findings` 和独立的 `expected_risk`。每条 PR 一次归因，可以列出多个观察。 |
@@ -72,8 +72,22 @@ python3 -m reviewlab outcomes import --ledger second.json --input adjudications.
 
 - 给相同根因、修复、移植和近似重复的变更相同的 `group`。同组、同次发布或相同候选及合并提交不能跨集。每个分组都必须具备缺陷样本与正常对照。冻结时将组别、版本及两组内容摘要绑定为 `dataset_id`。
 - `calibration.json` 和 `blind.json` 含标签。由独立复核人保管盲测文件和原始台账，给审查器的仅是对应的 `*.inputs.json`，其中只含版本定位与变更特征。真实复验时按这些提交号在可信环境获取对应补丁。此工具不会自动发送代码。摘要只检查一致性，无法鉴别来源或阻止有文件权限的人读取答案。查看盲测错例后若继续调整，应另留一批未见样本再验收。
-- 缺省使用合入时的 `live` 或 `report` 审查明细。只有平台检查结论或来源未知时，必须提供单独的 `--baseline-findings` 或 `--candidate-findings`。每个批次填写 `dataset_id`、`version`、`split`、`reviewer_version` 和 `results`。每行包含 `case_id`、`base`、`head`、`complete=true` 和 `findings`。每个样本恰好一行，未审查不能填成空发现。审查器或提示词变动后使用新的版本标识。
+- 缺省仅使用合入版本的 `live` 或 `report` 处置前预测。缺少本版原始预测或审查来源时，必须提供单独的 `--baseline-findings` 或 `--candidate-findings`。每个批次填写 `dataset_id`、`version`、`split`、`reviewer_version` 和 `results`。每行包含 `case_id`、`base`、`head`、`complete=true` 和 `findings`。每个样本恰好一行，未审查不能填成空发现。审查器或提示词变动后使用新的版本标识。
 - 风险用两套策略分别运行 `gate.classify`，输入仅限原始路径、行数、警告和内容信号。变更 `signal_terms` 需要回到原始差异重新采集。未记录 `signal_terms_id` 的旧格式按无自定义提取规则处理。只改审批人数或检查名不会影响风险分类。本评估不验证审批、CI 和部署是否成功。
 - 缺陷按 `issue + path + side + line` 精确匹配，`side` 缺省为 `RIGHT`。同一发现的多条来源只计一次。位置或编号错误会同时造成一条漏报和一条误报。需事先统一问题编号、位置和裁决标准。召回率的分母为人工确认的缺陷数，精确率的分母为发现数，零发现时精确率为 `null`。`false_alarm_rate` 只统计出现误报的正常对照占比。风险矩阵按 PR 统计，行是标注，列是预测，按 `low < normal < high` 判断方向。
 - 通过 `--max-misses`、`--max-false-positives`、`--max-under` 和 `--max-over` 分别配置四项计数上限，默认均为零。即便总量达标，新出现的错例或更严重的风险错分仍会阻断。报告列明超限项、退步样本编号和两边的错例。修改候选后重新跑校准。盲测必须引用同数据、同策略、同审查器版本、同阈值且已达标的校准报告。
 - 退出码 `0` 表示命令成功或评估达标，`1` 表示回归或超限，`2` 表示输入、版本或文件错误。报告始终保留 `adopted=false`。是否采纳新基线由维护者独立决定。程序不会修改规则、投票、合并或部署。
+
+## 独立测试预发布
+
+使用合并前受信评审历史归档的最终报告。拒绝未完成的分批审查和模拟通道的合并报告。教学数据是单独标记的合成台账，不提供真实发布证据。
+
+针对单个 PR 的测试预发布，可在发布行中增加 `test_artifact` 对象。字段 `prerelease` 必须为 true，`pr` 为 PR 编号，`fix_sha` 为修复后的最终 head，`target_sha` 为实际合并提交并且是 `merges` 中唯一的一项，`sha256` 为发布制品的 64 位小写十六进制摘要。相关测试事件必须标记 `simulated: true`。未归因事件在追溯结果中单列，不能直接当作缺陷。
+
+发布者须另行核验平台的预发布标记、标签指向、下载字节和测试环境。台账校验字段与引用的一致性，无法证明制品已上传或故障确实发生。评估结果的 `denominators` 分别给出已确认缺陷、预测缺陷、正常对照、风险分类的分母。盲测输入不包含制品、事件或归因字段。
+
+## 处置和来源分组
+
+同一版首次完整评审在人工处置前冻结 `prediction`，只保留 base、head、来源和定位后的发现。正常对照即使被判为误报，也要把该次预测计入分母和误报数。缺失原始预测的旧台账需单独提交完整的预测批次，不能从处置后的待办列表推断。演练的六条合成记录补充了来源和原始预测，评估集摘要随之更新，原来的问题、标签和预测结果保留。
+
+`by_source` 按报告采集来源和事件类型分组，单独给出各组的缺陷、正常对照及风险计数和分母。合成报告始终归入 `synthetic:simulated`。对其他来源，事件标为 `simulated: true` 时为模拟，明确为 false 时为观察记录，未提供标记时为未注明。一个样本的事件类型不一致时归入 mixed，只计一次。来源是采集端声明，需核验观察证据，不能把混合或教学数据的汇总指标解释成生产表现。评估输入不包含来源分组、历史预测、人工处置或事件标签。

@@ -7,7 +7,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, build_opener
 
 from .model import NoRedirect, unique
-from . import actions, gate
+from . import actions, gate, gitdiff
 
 _MAX_BYTES = 8 * 1024 * 1024
 _PAGE_SIZE = 100
@@ -165,14 +165,14 @@ def _result(run, expected_app, head):
     return "unknown"
 
 
-def _checks(client, snapshot, required, config, test_merge):
+def _checks(client, snapshot, required, config, test_merge, active):
     head = snapshot["head"]
-    evidence, cache = {}, {}
+    evidence, cache, reasons = {}, {}, {}
     if config is not None:
         actions.validate(config, required)
     results = dict.fromkeys(required, "unknown")
     if not any(required.values()):
-        return results, evidence
+        return results, evidence, reasons
     # GitHub 对一个 ref 只返回最近 1000 个套件里的 runs，单看 run 总数无法发现截断。
     suites, _ = client.get(f"/commits/{head}/check-suites?per_page=1")
     count = suites["total_count"]
@@ -181,21 +181,42 @@ def _checks(client, snapshot, required, config, test_merge):
     for run in client.items(f"/commits/{head}/check-runs", checks=True):
         name = run["name"]
         _require(count > 0 and isinstance(name, str))
-        if name in required:
+        if name in active:
             status = "unknown" if name in seen else _result(run, required[name], head)
+            if name in seen:
+                reasons[name] = "duplicate_check"
             evidence.pop(name, None)
             if required[name] == actions.APP_ID and status in ("pass", "fail"):
                 if config and hasattr(client, "job_log"):
                     try:
                         evidence[name] = actions.verify(client, snapshot, config, run, test_merge, cache)
-                    except ValueError:
+                    except GitHubError:
+                        reasons[name] = "receipt_unavailable"
+                        status = "unknown"
+                    except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
                         # A failed sibling can invalidate a green job. Keep independently proven failures.
+                        reasons[name] = "invalid_receipt"
                         status = "unknown"
                 elif status == "pass":
+                    reasons[name] = "unverified_workflow"
                     status = "unknown"
             results[name] = status
             seen.add(name)
-    return results, evidence
+    if config:
+        for name in active.intersection(config["events"]) - seen:
+            reasons[name] = "missing_check"
+        for event in set(config["events"].values()):
+            names = [n for n, kind in config["events"].items() if kind == event and n in active]
+            jobs = [evidence[n] for n in names if n in evidence]
+            conflict = (len({j["run_id"] for j in jobs}) > 1
+                        or len({j["job_id"] for j in jobs}) != len(jobs)
+                        or any(j["event"] != event for j in jobs))
+            for name in names:
+                if conflict or (len(jobs) != len(names) and results[name] == "pass"):
+                    results[name] = "unknown"
+                    evidence.pop(name, None)
+                    reasons[name] = "mixed_event_runs" if conflict else "incomplete_event"
+    return results, evidence, reasons
 
 
 def _reviews(client, number, head, author, allowed):
@@ -232,7 +253,7 @@ def _reviews(client, number, head, author, allowed):
     return sorted(approvals), sorted(rejected), {u: review_ids[u] for u in approvals}, seen
 
 
-def fetch_snapshot(repository: str, number: int, policy: dict, *, use_gh=False) -> dict:
+def fetch_snapshot(repository: str, number: int, policy: dict, *, use_gh=False, repo=None) -> dict:
     """读取一致版本的观察快照。失败抛出 GitHubError，调用方不可沿用旧结果。"""
     _require(isinstance(repository, str) and _REPO.fullmatch(repository) and _positive(number),
              "请提供 owner/repo 格式的仓库名和正整数 PR 编号。")
@@ -255,16 +276,22 @@ def fetch_snapshot(repository: str, number: int, policy: dict, *, use_gh=False) 
         approvals, changes, approval_ids, seen_ids = _reviews(client, number, head, author, allowed)
         if snapshot["merged"]:
             # A final (possibly squashed) merge is never the temporary PR test object.
-            statuses, receipts = dict.fromkeys(checks, "unknown"), {}
+            statuses, receipts, reasons = dict.fromkeys(checks, "unknown"), {}, {}
         else:
-            statuses, receipts = _checks(client, snapshot, checks, policy.get("github_actions"), revision[-1])
+            active = set(checks)
+            if policy.get("proof_required") and repo is not None:
+                diff = gitdiff.inspect(repo, snapshot["base"], snapshot["head"])
+                active = set(gate.required_checks(diff, policy))
+            statuses, receipts, reasons = _checks(client, snapshot, checks, policy.get("github_actions"),
+                                                 revision[-1], active)
         threads = client.discussions(snapshot) if use_gh else snapshot["unresolved_threads"]
         final, new_revision, mergeable = _pull(client, repository, number)
         _require(snapshot == final and revision == new_revision,
                  "采集期间 PR 版本或状态发生变化，请重新采集。")
         snapshot.update(author_trusted=trusted, approvals=approvals, changes_requested=changes,
                         checks=statuses, mergeable=mergeable, approval_ids=approval_ids,
-                        action_receipts=receipts, unresolved_threads=threads, seen_review_ids=seen_ids)
+                        action_receipts=receipts, unresolved_threads=threads, seen_review_ids=seen_ids,
+                        check_reasons=reasons)
         _require(not client.token or client.token not in json.dumps(snapshot, ensure_ascii=False),
                  "GitHub 数据与凭据重叠，已停止输出。")
         return snapshot

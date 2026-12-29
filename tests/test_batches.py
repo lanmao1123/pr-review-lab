@@ -200,7 +200,7 @@ class BatchesTests(unittest.TestCase):
         session = batches.Session(self.settings, self.cache, self.plan()["digest"], suspect)
         report = run(batch=session)
         self.assertIn("open_findings", report["blockers"])
-        run(disposition=dict(binding=report["disposition_binding"], items=[
+        run(history_mode="simulation", disposition=dict(binding=report["disposition_binding"], items=[
             dict(id=report["findings"][0]["id"], decision="false_positive", evidence="tested control case")]))
         replay = run(batch=session)
         self.assertFalse(replay["findings"])
@@ -335,3 +335,85 @@ class BatchesTests(unittest.TestCase):
         provider = self.plan(source="provider")
         with self.assertRaises(ValueError):
             batches._execute(provider, self.cache, provider["digest"], lambda _: [])
+
+    def test_trim_optional_context_for_pure_add_and_delete(self):
+        unchanged = "序"*8000 + "\n"
+        added = "字"*12000
+        for text in (unchanged, unchanged + added + "\n"):
+            (self.repo / "ctx.txt").write_text(text, encoding="utf8")
+            self.base, self.head = self.head, self.commit()
+        for side in ("+", "-"):
+            if side == "-":
+                (self.repo / "ctx.txt").write_text(unchanged, encoding="utf8")
+                self.base, self.head = self.head, self.commit()
+            with self.subTest(side=side):
+                plan = self.plan()
+                self.assertTrue(plan["covered"])
+                self.assertEqual(plan["files"][0]["context_chars_omitted"], 8000)
+                self.assertIn("8000", batches.markdown(plan))
+                rebuilt = ""
+                for b in plan["batches"]:
+                    self.assertTrue(0 < b["bytes"] <= 32768)
+                    self.assertTrue(0 < b["lines"] <= 400)
+                    self.assertTrue(0 < len(b["paths"]) <= 12)
+                    entry, = json.loads(b["request"]["messages"][1]["content"])
+                    for mark, number, offset, chunk, *_ in entry["patch"]:
+                        if mark == " ":
+                            continue
+                        self.assertEqual((mark, number, offset), (side, 2, len(rebuilt)))
+                        rebuilt += chunk
+                self.assertEqual(rebuilt, added)
+
+    def test_history_modes_and_refresh(self):
+        from reviewlab import demo, flow, render
+        from unittest.mock import patch
+        self.head = self.commit_smaller()
+        snapshot = dict(demo.sample(), base=self.base, head=self.head, approvals=["peer"])
+        snapshot["checks"]["ai-review"] = "unknown"
+        history = self.root / "journal.sqlite"
+        plan = self.plan()
+        provider = batches.ProviderSession(self.settings, self.cache, self.plan(source="provider")["digest"])
+        def run(**opts):
+            return flow.assess(self.repo, snapshot, self.cfg, history=history, **opts)
+        def issue(body, *_):
+            f = json.loads(body["messages"][1]["content"])[0]
+            if not f["added_lines"]:
+                return []
+            return [dict(path=f["path"], side="RIGHT", line=f["added_lines"][0], issue="example",
+                         test="verify", evidence="failure", source="fixture")]
+        simulated = run(batch=batches.Session(self.settings, self.cache, plan["digest"], issue))
+        self.assertTrue(simulated["findings"])
+        self.assertFalse(run()["findings"])
+        with patch.object(batches, "send_once", return_value=[]):
+            self.assertTrue(run(batch=provider)["ready"])
+        replay = run(history_mode="simulation")
+        self.assertTrue(replay["findings"])
+        self.assertIn("模拟", render.markdown(replay))
+        with self.assertRaises(ValueError):
+            render.public_summary(dict(replay, source="github"))
+        cache = self.root / "second"
+        cache.mkdir(mode=0o700)
+        fresh = batches.ProviderSession(self.settings, cache, provider.approved)
+        with patch.object(batches, "send_once", side_effect=issue):
+            actual = run(batch=fresh)
+        self.assertTrue(actual["findings"])
+        self.assertNotEqual(actual["disposition_binding"], simulated["disposition_binding"])
+        def timeout(body):
+            raise TimeoutError()
+        run(batch=batches.Session(self.settings, cache, plan["digest"], timeout))
+        self.assertIn("incomplete_review", run(history_mode="simulation")["blockers"])
+        current = run()
+        self.assertFalse(current["incomplete_review"])
+        self.assertEqual(current["findings"], actual["findings"])
+
+    def test_sensitive_context_rejected_before_budget_trim(self):
+        first = "序"*8000 + " " + "pass" + "word = 'invalid-example'\n"
+        file = self.repo / "context.txt"
+        file.write_text(first, encoding="utf8")
+        self.base = self.commit()
+        file.write_text(first + "字"*12000 + "\n", encoding="utf8")
+        self.head = self.commit()
+        plan = self.plan()
+        self.assertFalse(plan["covered"])
+        self.assertEqual(plan["gaps"][0]["reason"], "unsafe_content")
+        self.assertNotIn("invalid-example", json.dumps(plan))

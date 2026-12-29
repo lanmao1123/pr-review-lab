@@ -149,3 +149,8 @@ class GateTests(unittest.TestCase):
         result = gate.decide(self.s, self.c, self.cfg, review_origin="simulation")
         self.assertEqual(result["checks"]["ai-review"], "unknown")
         self.assertFalse(result["ready"])
+
+    def test_single_origin_needs_current_validator(self):
+        self.s["checks"]["ai-review"] = "unknown"
+        row = gate.decide(self.s, self.c, self.cfg, review_origin="single")
+        self.assertEqual(row["checks"]["ai-review"], "unknown")

@@ -131,7 +131,9 @@ def _pieces(path, hunks):
                 chunk.append(part)
         if chunk:
             pieces.append(_file(path, chunk))
-    require(all(_fits([f]) and _size([f]) for f in pieces), "unanchored_fragment")
+    # Context-only chunks have no legal review anchor. Never trim a changed fragment.
+    pieces = [f for f in pieces if _size([f])]
+    require(pieces and all(_fits([f]) for f in pieces), "unanchored_fragment")
     return pieces
 
 
@@ -194,7 +196,10 @@ def prepare(repo, base, head, policy, *, destination, model, token_field, intent
                 raw = team_model._read_patch(repo, diff, path, 3)
                 hunks = _hunks(raw, entry)
                 fragments = _pieces(path, hunks)
-                entry.update(patch_sha256=_sha(raw), fragments=len(fragments))
+                context = sum(len(r[3]) for h in hunks for r in h if r[0] == " ")
+                included = sum(len(r[3]) for f in fragments for r in f["patch"] if r[0] == " ")
+                entry.update(patch_sha256=_sha(raw), fragments=len(fragments),
+                             context_chars_omitted=context - included)
                 pieces.extend(fragments)
                 changed = [r for h in hunks for r in h if r[0] != " "]
                 chosen = [r for r in changed if re.search(r"return |def |import |class |if |require\(", r[3])]
@@ -258,6 +263,9 @@ def markdown(report):
         if row["kind"] == "cross":
             out.append(f"| {row['index']} 节选范围 | " + plain(json.dumps(row["excerpts"], ensure_ascii=False))
                        + " | | | | |")
+    omitted = sum(f.get("context_chars_omitted", 0) for f in report["files"])
+    if omitted:
+        out.extend(["", f"为满足批次限制，省略未变上下文 {omitted} 字符。"])
     for gap in report["gaps"]:
         out.append(f"- {plain(gap['path'])} · {plain(gap['reason'])}")
     for item in report.get("findings", []):
@@ -370,8 +378,4 @@ def send_once(body, destination):
     key = provider.api_key()
     require(key not in encode(body).decode(), "请求与认证信息重叠")
     raw = provider.request_review(endpoint, key, body)
-    envelope = json.loads(raw, object_pairs_hook=unique)
-    choices = envelope.get("choices") if isinstance(envelope, dict) else None
-    require(isinstance(choices, list) and len(choices) == 1 and isinstance(choices[0], dict)
-            and choices[0].get("finish_reason") == "stop", "模型未明确完成响应")
     return team_model.findings(raw, {"request": body, "endpoint": endpoint}, key)

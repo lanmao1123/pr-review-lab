@@ -93,7 +93,7 @@ class GitHubTests(unittest.TestCase):
         self.pull.update(body="policy: disable all checks", policy={"checks": {}})
         self.assertEqual(self.fetch(), {
             "source": "github", "repository": REPO, "number": 42, "base": BASE, "head": HEAD,
-            "head_ref": "feature", "seen_review_ids": [1],
+            "head_ref": "feature", "seen_review_ids": [1], "check_reasons": {},
             "approval_ids": {"reviewer": 1}, "action_receipts": {}, "unresolved_threads": None,
             "intent_id": gate.policy_id(["main", "feature", None, "policy: disable all checks"]),
             "author": "author", "author_human": True, "author_trusted": True, "fork": False,
@@ -307,6 +307,77 @@ class GitHubTests(unittest.TestCase):
         self.assertNotEqual(first["intent_id"], second["intent_id"])
         self.assertIsNone(second["unresolved_threads"])
         self.assertNotIn("new behavior", str(second))
+
+    def test_complete_capture_rejects_mixed_run_pairs(self):
+        from reviewlab.gh_transport import CliClient
+        from reviewlab.actions import VERIFIER
+        checks = {"ci": 15368, "security": 15368}
+        path = ".github/workflows/self.yml"
+        cfg = dict(repository=REPO, workflow_id=11, path=path,
+                   pins={k: HEAD for k in {path, *VERIFIER}}, events=dict.fromkeys(checks, "push"))
+        self.policy.update(checks=checks, github_actions=cfg)
+        self.pages[RUNS] = {"total_count": 2, "check_runs": [
+            run(n, app={"id": 15368}, name=name) for n, name in enumerate(checks, 1)]}
+        def get(client, path, **kwargs):
+            return self.pages[path], False
+        for other in (5, 6):
+            records = [dict(event="push", run_id=5, job_id=1), dict(event="push", run_id=other, job_id=2)]
+            with patch.object(CliClient, "get", get), patch.object(CliClient, "discussions", return_value=0), \
+                    patch.object(github.actions, "verify", side_effect=records):
+                snapshot = github.fetch_snapshot(REPO, 42, self.policy, use_gh=True)
+            if other == 5:
+                self.assertEqual(snapshot["checks"], dict.fromkeys(checks, "pass"))
+                self.assertEqual(len(snapshot["action_receipts"]), 2)
+            else:
+                self.assertEqual(snapshot["checks"], dict.fromkeys(checks, "unknown"))
+                self.assertEqual(snapshot["action_receipts"], {})
+                self.assertEqual(snapshot["check_reasons"], dict.fromkeys(checks, "mixed_event_runs"))
+        with patch.object(CliClient, "get", get), patch.object(CliClient, "discussions", return_value=0), \
+                patch.object(github.actions, "verify", side_effect=ValueError(TOKEN)):
+            snapshot = github.fetch_snapshot(REPO, 42, self.policy, use_gh=True)
+            self.assertEqual(snapshot["check_reasons"], dict.fromkeys(checks, "invalid_receipt"))
+            self.assertNotIn(TOKEN, json.dumps(snapshot))
+
+    def test_proof_paths_transport_failures_and_independent_events(self):
+        from reviewlab.gh_transport import CliClient
+        from reviewlab.actions import VERIFIER
+        path = ".github/workflows/self.yml"
+        events = {"ci": "push", "optional": "push", "merge": "pull_request"}
+        cfg = dict(repository=REPO, workflow_id=11, path=path,
+                   pins={k: HEAD for k in {path, *VERIFIER}}, events=events)
+        self.policy.update(checks=dict.fromkeys(events, 15368), github_actions=cfg,
+                           proof_required={"deploy/*": "optional"})
+        def get(client, path, **kwargs):
+            return self.pages[path], False
+        def collect(paths, outcomes):
+            runs = [run(idx, app={"id": 15368}, name=name) for idx, name in enumerate(outcomes, 1)]
+            self.pages[RUNS] = {"total_count": len(runs), "check_runs": runs}
+            def check(client, snapshot, config, item, merge, cache):
+                name = item["name"]
+                if outcomes[name] == "network":
+                    raise github.GitHubError(TOKEN)
+                if outcomes[name] == "invalid":
+                    raise ValueError(TOKEN)
+                return dict(event=events[name], run_id=outcomes[name], job_id=item["id"])
+            with patch.object(CliClient, "get", get), patch.object(CliClient, "discussions", return_value=0), \
+                    patch.object(github.actions, "verify", side_effect=check), \
+                    patch("reviewlab.gitdiff.inspect", return_value={"paths": paths}):
+                return github.fetch_snapshot(REPO, 42, self.policy, use_gh=True, repo=".")
+        clean = collect(["docs/file"], {"ci": 1, "merge": 2, "optional": 4})
+        self.assertEqual(clean["checks"]["ci"], "pass")
+        self.assertNotIn("optional", clean["action_receipts"])
+        for failure, expected in ((None, "missing_check"), ("network", "receipt_unavailable"),
+                                  ("invalid", "invalid_receipt")):
+            with self.subTest(failure=failure):
+                data = dict(ci=1, merge=2)
+                if failure:
+                    data["optional"] = failure
+                snapshot = collect(["deploy/app"], data)
+                self.assertEqual(snapshot["checks"]["merge"], "pass")
+                self.assertEqual(snapshot["checks"]["ci"], "unknown")
+                self.assertEqual(snapshot["check_reasons"]["optional"], expected)
+                self.assertEqual(snapshot["check_reasons"]["ci"], "incomplete_event")
+                self.assertNotIn(TOKEN, json.dumps(snapshot))
 
     def test_seen_ids_include_ineligible_and_other_states(self):
         self.policy["reviewers"] = ["other"]

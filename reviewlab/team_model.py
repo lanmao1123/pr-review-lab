@@ -175,7 +175,7 @@ def findings(response, preview, key):
             raise ValueError()
         choice = choices[0]
         message = choice["message"]
-        if (choice.get("finish_reason", "stop") != "stop"
+        if (choice.get("finish_reason") != "stop"
                 or message.get("refusal") or message.get("tool_calls") or message.get("function_call")):
             raise ValueError()
         raw = message["content"].strip()
