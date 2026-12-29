@@ -1,0 +1,21 @@
+{
+  "repository": "example/widget",
+  "number": 1,
+  "base": "527767a36cd0aa5d063acbd59dd6caf9b5e2bad2",
+  "head": "557d5d2d67729f27392f570ca4652e8c3305696c",
+  "author": "writer",
+  "author_human": true,
+  "author_trusted": true,
+  "fork": false,
+  "checks": {
+    "ci": "fail",
+    "security": "pass",
+    "ai-review": "fail"
+  },
+  "approvals": [],
+  "changes_requested": [],
+  "mergeable": true,
+  "merged": false,
+  "merge_sha": null,
+  "source": "synthetic"
+}

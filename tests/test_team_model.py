@@ -26,7 +26,8 @@ class TeamModelTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.repo = Path(temp.name) / "repo"
         self.repo.mkdir()
-        settings = patch.dict(os.environ, {"PR_LAB_BASE_URL": BASE, "PR_LAB_MODEL": "test-model"})
+        settings = patch.dict(os.environ, {"PR_LAB_BASE_URL": BASE, "PR_LAB_MODEL": "test-model",
+                                           "PR_LAB_TOKEN_FIELD": "max_tokens"})
         settings.start()
         self.addCleanup(settings.stop)
         key = patch.object(team_model.model, "api_key", return_value="mock-test-key")
@@ -72,10 +73,19 @@ class TeamModelTests(unittest.TestCase):
         self.assertEqual(observed["signal_count"], 1)
         self.assertEqual(observed["proof"], "unverified")
         self.assertEqual(observed["tier"], "priority")
+        finding = observed["findings"][0]
+        self.assertEqual(finding["side"], "RIGHT")
+        self.assertEqual(finding["evidence"], ROW["evidence"])
+        self.assertEqual(finding["test"], ROW["test"])
+        self.assertEqual(team_model.verify_report(*self.args, result),
+                         [dict(ROW, source="test-model", side="RIGHT")])
+        self.key.assert_called_once()
+        self.send.assert_called_once()
 
     def test_reject_changed_destination_ref_model_or_prompt(self):
         digest = team_model.prepare(*self.args)["digest"]
-        for key, value in (("PR_LAB_BASE_URL", "https://other.invalid/v1"), ("PR_LAB_MODEL", "other")):
+        for key, value in (("PR_LAB_BASE_URL", "https://other.invalid/v1"), ("PR_LAB_MODEL", "other"),
+                           ("PR_LAB_TOKEN_FIELD", "max_completion_tokens")):
             with patch.dict(os.environ, {key: value}), self.assertRaises(ValueError):
                 team_model.review(*self.args, digest)
         with patch.object(team_model, "PROMPT", "other"), self.assertRaises(ValueError):
@@ -107,8 +117,16 @@ class TeamModelTests(unittest.TestCase):
         self.change("plain.txt", b"line\n")
         self.git("rm", "plain.txt")
         self.git("commit", "-m", "delete")
-        with self.assertRaises(ValueError):
-            team_model.review(*self.args)
+        preview = team_model.review(*self.args)
+        entry, = json.loads(preview["request"]["messages"][1]["content"])
+        self.assertEqual((entry["added_lines"], entry["deleted_lines"]), ([], [1]))
+        deleted = dict(ROW, path="plain.txt", line=1, side="LEFT")
+        self.assertEqual(team_model.findings(response([deleted]), preview, "mock-test-key"),
+                         [dict(deleted, source="test-model")])
+        for item in (dict(deleted, side="RIGHT"), dict(deleted, line=0),
+                     dict(deleted, line=True), dict(ROW, path="plain.txt", line=1)):
+            with self.subTest(item=item), self.assertRaises(ValueError):
+                team_model.findings(response([item]), preview, "mock-test-key")
         self.send.assert_not_called()
 
     def test_reject_untrusted_and_wrong_locations(self):
@@ -133,7 +151,104 @@ class TeamModelTests(unittest.TestCase):
         preview = json.loads(output)
         files = json.loads(preview["request"]["messages"][1]["content"])
         self.assertEqual(files[0]["added_lines"], [2, 24])
+        self.assertEqual(files[0]["deleted_lines"], [2, 24])
         self.assertTrue(preview["preview"])
+
+    def test_sided_anchors_keep_distinct_evidence_and_tests(self):
+        self.change("app.py", b"unchanged\n\n---old\ntail")
+        self.change("app.py", b"unchanged\n\n+++new\nextra\ntail")
+        preview = team_model.prepare(*self.args)
+        entry, = json.loads(preview["request"]["messages"][1]["content"])
+        self.assertEqual(entry["deleted_lines"], [3])
+        self.assertEqual(entry["added_lines"], [3, 4])
+        left = dict(ROW, line=3, side="LEFT")
+        right = dict(ROW, line=3, side="RIGHT")
+        alternate = dict(right, test="新断言")
+        self.send.return_value = response([left, right, right, alternate])
+        report = team_model.review(*self.args, preview["digest"])
+        verified = team_model.verify_report(*self.args, report)
+        self.assertEqual([r["side"] for r in verified], ["LEFT", "RIGHT", "RIGHT"])
+        old, new = pipeline.merge_findings(verified)
+        self.assertEqual((old["side"], new["side"]), ("LEFT", "RIGHT"))
+        self.assertEqual([d["test"] for d in new["details"]], [ROW["test"], alternate["test"]])
+        for item in (dict(left, line=4), dict(right, line=5), dict(right, side="left"),
+                     dict(right, side=[]), dict(ROW, line=3)):
+            with self.subTest(item=item), self.assertRaises(ValueError):
+                team_model.findings(response([item]), preview, "mock-test-key")
+
+    def test_deleted_secret_still_blocked(self):
+        self.change("app.py", b"password = 'synthetic-value'\n")
+        self.change("app.py", b"")
+        with self.assertRaises(ValueError):
+            team_model.review(*self.args)
+        self.send.assert_not_called()
+        self.key.assert_not_called()
+
+    def test_cli_select_model_gateway_and_verify_without_key(self):
+        cli = [sys.executable, "team_review.py", "--repo", str(self.repo), "--base", "HEAD~1",
+               "--base-url", "https://gateway.invalid/v1/chat/completions",
+               "--model", "vendor/example:version", "--token-field", "max_completion_tokens",
+               "--json"]
+        preview = json.loads(subprocess.check_output(cli, cwd=ROOT))
+        request = preview["request"]
+        self.assertEqual(preview["endpoint"], "https://gateway.invalid/v1/chat/completions")
+        self.assertEqual(request["model"], "vendor/example:version")
+        self.assertNotIn("max_tokens", request)
+        self.assertEqual(request["max_completion_tokens"], 2048)
+        report = {k: preview[k] for k in ("base", "head", "merge_base", "digest")}
+        report.update(model=request["model"], observe_only=True,
+                      findings=[dict(ROW, source=request["model"])])
+        path = self.repo.parent / "report.json"
+        path.write_text(json.dumps(report), encoding="utf-8")
+        cmd = cli + ["--verify-report", str(path)]
+        verified = json.loads(subprocess.check_output(cmd, cwd=ROOT))
+        self.assertEqual(verified["findings"], [dict(ROW, source=request["model"], side="RIGHT")])
+        self.assertEqual(subprocess.run(cmd + ["--model", "different"], capture_output=True,
+                                        cwd=ROOT).returncode, 2)
+        self.assertEqual(subprocess.run(cmd + ["--send-approved", "invalid"], capture_output=True,
+                                        cwd=ROOT).returncode, 2)
+
+    def test_strict_report_rejects_stale_untrusted_or_malformed_rows(self):
+        preview = team_model.prepare(*self.args)
+        row = dict(ROW, source="test-model")
+        report = {k: preview[k] for k in ("base", "head", "merge_base", "digest")}
+        report.update(observe_only=True, model="test-model", findings=[row])
+        with patch.object(team_model, "prepare", return_value=preview):
+            self.assertEqual(team_model.verify_report(*self.args, dict(report, findings=[])), [])
+            for field in ("base", "head", "merge_base", "digest", "model", "observe_only"):
+                with self.subTest(field=field), self.assertRaises(ValueError):
+                    team_model.verify_report(*self.args, dict(report, **{field: "wrong"}))
+            for invalid in (None, {}, dict(report, approved=True), dict(report, observe_only=1),
+                            dict(report, findings="none"), dict(report, findings=[row] * 9)):
+                with self.assertRaises(ValueError):
+                    team_model.verify_report(*self.args, invalid)
+            for invalid in (None, [], dict(ROW), dict(row, source="other"), dict(row, line=1),
+                            dict(row, line=True), dict(row, side="LEFT"), dict(row, path=["app.py"]),
+                            dict(row, issue=[]), dict(row, evidence="  "), dict(row, test="x"*301),
+                            dict(row, test="TEST.INVALID"), dict(row, test="token = 'synthetic'"),
+                            dict(row, evidence="bad\nline"), dict(row, approved=True)):
+                with self.subTest(row=invalid), self.assertRaises(ValueError):
+                    team_model.verify_report(*self.args, dict(report, findings=[invalid]))
+        for key, value in (("PR_LAB_BASE_URL", ""), ("PR_LAB_BASE_URL", "https://other.invalid"),
+                           ("PR_LAB_MODEL", "another"), ("PR_LAB_TOKEN_FIELD", "max_completion_tokens")):
+            with patch.dict(os.environ, {key: value}), self.assertRaises(ValueError):
+                team_model.verify_report(*self.args, report)
+        self.change("app.py", b"new version\n")
+        with self.assertRaises(ValueError):
+            team_model.verify_report(*self.args, report)
+        self.send.assert_not_called()
+        self.key.assert_not_called()
+
+    def test_refusal_truncation_duplicate_keys_and_multiple_answers_are_errors(self):
+        preview = team_model.prepare(*self.args)
+        choice, = json.loads(response([]))["choices"]
+        for envelope in ({"choices": [choice, choice]}, {"choices": [choice], "error": "failed"},
+                         {"choices": [dict(choice, finish_reason="length")]},
+                         {"choices": [dict(choice, finish_reason=None)]},
+                         {"choices": [{"message": dict(choice["message"], refusal="refused")}]},
+                         {"choices": [{"message": {"content": '{"findings":[],"findings":[]}'}}]}):
+            with self.assertRaises(ValueError):
+                team_model.findings(json.dumps(envelope), preview, "mock-test-key")
 
 
 if __name__ == "__main__":

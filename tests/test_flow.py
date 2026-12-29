@@ -1,0 +1,291 @@
+"""End-to-end git, status updates, re-review, archive and repair. Only disposable repos."""
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from reviewlab import demo, flow, gate, inspection, outcomes, repair, steward, team_model
+from reviewlab.__main__ import main
+
+
+class FlowTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.repo = self.root / "fixture"
+        self.repo.mkdir()
+        self.history = self.root / "runs.sqlite"
+        self.git("init", "-b", "main", "--template=")
+        self.rules = gate.read_policy()
+        (self.repo / "policy.json").write_text(json.dumps(self.rules), encoding="utf-8")
+        self.base = self.change("if paused: return\nwrite()\n")
+        self.first = self.change("write()\n")
+        self.snapshot = dict(demo.sample(), base=self.base, head=self.first)
+        self.cfg = patch.dict(os.environ, {"PR_LAB_BASE_URL": "https://mock.invalid/v1",
+                                          "PR_LAB_MODEL": "fixture-model"})
+        self.cfg.start()
+        self.addCleanup(self.cfg.stop)
+
+    def git(self, *args):
+        return subprocess.check_output(["git", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgSign=false",
+                                        "-c", "user.name=Tester", "-c", "user.email=test@example.invalid", *args],
+                                       cwd=self.repo, stderr=subprocess.PIPE).decode().strip()
+
+    def change(self, text, path="editor.py"):
+        (self.repo / path).write_text(text, encoding="utf-8")
+        self.git("add", ".")
+        self.git("commit", "-m", "fixture")
+        return self.git("rev-parse", "HEAD")
+
+    def assess(self, **opts):
+        return flow.assess(self.repo, self.snapshot, self.rules, history=self.history, **opts)
+
+    def test_high_risk_deletion_block_repair_refresh_and_merged_archive(self):
+        self.snapshot["checks"]["ci"] = "fail"
+        self.snapshot["approvals"] = ["peer"]
+        first = self.assess()
+        self.assertEqual(first["change"]["signals"], ["guard_removed"])
+        self.assertEqual((first["risk"], first["status"]), ("high", "blocked"))
+        self.assertEqual(first["steward"][0]["check"], "ci")
+        self.assertEqual(self.assess()["revision"]["round"], 1)
+        self.snapshot.update(head=self.change("if paused: return\nif locked: return\nwrite()\n"), approvals=[])
+        self.snapshot["checks"]["ci"] = "pass"
+        second = self.assess()
+        self.assertEqual(second["revision"]["mode"], "delta")
+        self.assertEqual(second["revision"]["round"], 2)
+        self.assertEqual(second["pending"], ["review_required"])
+        self.snapshot["approvals"] = ["peer"]
+        ready = self.assess()
+        self.assertTrue(ready["ready"])
+        self.snapshot.update(base=self.snapshot["head"], merged=True, merge_sha=self.snapshot["head"])
+        merged = self.assess()
+        self.assertEqual(merged["base"], self.base)
+        self.assertEqual(merged["status"], "merged")
+        self.assertFalse(merged["ready"])
+        self.assertEqual(outcomes.register({"reports": [merged]})["reports"][0]["risk"], "normal")
+        self.snapshot.update(merged=False, merge_sha=None)
+        with self.assertRaises(ValueError):
+            self.assess()
+
+    def test_fallback_after_missing_history_and_policy_update(self):
+        previous = self.assess()
+        previous["head"] = "9" * 40
+        rev = inspection.revision(self.repo, self.snapshot, previous["change"], self.rules, previous)
+        self.assertEqual((rev["mode"], rev["round"]), ("full", 2))
+        self.rules["max_lines"] += 1
+        self.assertEqual(self.assess()["revision"]["reapproval"], "base_or_policy_changed")
+
+    def test_scope_expands_then_escalates_and_rejects_delayed_event(self):
+        self.snapshot["checks"]["security"] = "fail"
+        self.assess()
+        self.snapshot["head"] = self.change("some other change\n", "b.rs")
+        second = self.assess()
+        self.assertEqual(second["revision"]["reapproval"], "scope_or_risk_changed")
+        self.snapshot["head"] = self.change("again\n", "b.rs")
+        third = self.assess()
+        self.assertEqual(third["status"], "escalated")
+        self.assertEqual([t["action"] for t in third["steward"]], ["manual_replan"])
+        self.snapshot["head"] = self.first
+        with self.assertRaises(ValueError):
+            self.assess()
+
+    def test_scan_local_no_secret_snippets(self):
+        text = "password = 'sample-for-unit-test'\n<<<<<<< ours\n"
+        self.snapshot["head"] = self.change(text)
+        result = self.assess()
+        self.assertIn("security_alert", result["blockers"])
+        self.assertIn("conflict_marker", result["blockers"])
+        self.assertNotIn("sample-for-unit-test", json.dumps(result))
+
+    def test_repo_specific_signal_terms_old_and_new(self):
+        self.rules.update(signal_terms={"persistence": {"paths": ["*.py"], "side": "removed",
+                                                        "contains": ["paused"]}})
+        self.rules["high_signals"].append("persistence")
+        self.assertIn("persistence", self.assess()["change"]["signals"])
+        self.snapshot["head"] = self.change("reopen()\n")
+        self.rules["signal_terms"]["add"] = {"paths": ["*.py"], "side": "added", "contains": ["reopen("]}
+        self.assertIn("add", self.assess()["change"]["signals"])
+
+    def test_binary_or_incomplete_scan_is_not_a_pass(self):
+        (self.repo / "widget.dat").write_bytes(b"\0\xff\xff")
+        self.snapshot.update(head=self.change("write(1)\n"), approvals=["peer"])
+        self.assertIn("scan_incomplete", self.assess()["blockers"])
+
+    def test_same_version_forged_empty_import_does_not_clear_known_findings(self):
+        preview = team_model.prepare(self.repo, self.base, self.first)
+        report = {k: preview[k] for k in ("base", "head", "merge_base", "digest")}
+        report.update(observe_only=True, model="fixture-model", findings=[
+            dict(path="editor.py", line=1, side="LEFT", source="fixture-model",
+                 issue="guard", evidence="missing guard", test="pause then write")])
+        self.snapshot["approvals"] = ["peer"]
+        self.assertIn("open_findings", self.assess(review=report)["blockers"])
+        self.assertEqual(self.assess()["finding_delta"]["repeated"], 1)
+        report.update(findings=[])
+        self.assertFalse(self.assess(review=report)["ready"])
+        report.update(head="7"*40)
+        with self.assertRaises(ValueError):
+            self.assess(review=report)
+
+    def paid(self, source="snapshot"):
+        approved = team_model.prepare(self.repo, self.base, self.first)["digest"]
+        response = {"choices": [{"message": {"content": '{"findings":[]}'}, "finish_reason": "stop"}]}
+        with patch.object(team_model.model, "api_key", return_value="unit-test-not-key"), \
+                patch.object(team_model.model, "request_review", return_value=json.dumps(response).encode()):
+            return self.assess(source=source, approved=approved)
+
+    def test_live_result_reuse_bound_to_policy_endpoint_and_version(self):
+        self.snapshot["checks"]["ai-review"] = "unknown"
+        result = self.paid()
+        self.assertEqual(result["pending"], ["review_required"])
+        self.snapshot["approvals"] = ["peer"]
+        with patch.object(team_model.model, "request_review", side_effect=AssertionError("unexpected network")):
+            self.assertTrue(self.assess()["ready"])
+            os.environ["PR_LAB_MODEL"] = "different"
+            self.assertIn("unknown:ai-review", self.assess()["pending"])
+
+    def test_recheck_github_after_model_rejects_stale_head(self):
+        self.snapshot.update(approvals=["peer"])
+        with patch.object(flow.github, "fetch_snapshot", return_value=dict(self.snapshot, approvals=[])):
+            self.assertEqual(self.paid(source="github")["status"], "waiting")
+        with patch.object(flow.github, "fetch_snapshot", return_value=dict(self.snapshot, head="c"*40)):
+            with self.assertRaises(ValueError):
+                self.paid(source="github")
+
+    def test_same_path_scale_growth_needs_full_review(self):
+        self.rules["max_lines"] = 3
+        self.snapshot["head"] = self.change("if paused: return\nwrite()\nread()\n")
+        self.assertEqual(self.assess()["risk"], "normal")
+        self.snapshot["head"] = self.change("if paused: return\nwrite()\n" + "read()\n"*6)
+        changed = self.assess()
+        self.assertEqual(changed["risk"], "high")
+        self.assertEqual(changed["revision"]["mode"], "full")
+
+    def test_history_does_not_use_an_unrelated_database(self):
+        import sqlite3
+        con = sqlite3.connect(self.history)
+        try:
+            con.execute("CREATE TABLE other (id INTEGER)")
+            with self.assertRaises(ValueError):
+                self.assess()
+            tables = list(con.execute("SELECT name FROM sqlite_master WHERE type='table'"))
+            self.assertEqual(tables, [("other",)])
+        finally:
+            con.close()
+
+    def test_concurrent_guard(self):
+        stale, _ = flow.prior(self.history, self.snapshot)
+        r = self.assess()
+        with self.assertRaises(ValueError):
+            flow.save(self.history, stale, r)
+
+    def test_temporary_index_applies_patch_and_resolves_conflict_without_changing_repo(self):
+        self.git("checkout", "-b", "other", self.base)
+        incoming = self.change("if frozen: return\nwrite()\n")
+        patch_file = self.root / "fix.patch"
+        patch_file.write_text(self.git("diff", self.first, incoming) + "\n", encoding="utf-8")
+        (self.repo / "editor.py").write_text("my unsaved change\n", encoding="utf-8")
+        def capture():
+            return (self.git("rev-parse", "HEAD"), self.git("status", "--porcelain"),
+                    self.git("count-objects", "-v"), self.git("diff"))
+        before = capture()
+        data = steward.probe(self.repo, incoming, self.first, patch_file)
+        self.assertTrue(data["patch_applies"])
+        self.assertEqual(data["conflicts"], ["editor.py"])
+        self.assertEqual(data["remaining_conflicts"], [])
+        self.assertEqual(data["changed"], ["editor.py"])
+        patch_file.write_text("not a patch", encoding="utf-8")
+        self.assertFalse(steward.probe(self.repo, incoming, self.first, patch_file)["patch_applies"])
+        self.assertEqual(before, capture())
+
+    def _blocked(self):
+        self.snapshot["checks"]["ci"] = "fail"
+        return self.assess()
+
+    def test_steward_model_proposes_only_on_explicit_digest(self):
+        before = self.git("rev-parse", "HEAD")
+        r = self._blocked()
+        text = self.git("diff", self.first, self.base) + "\n"
+        reply = {"choices": [{"message": {"content": json.dumps({"patch": text})}}]}
+        out = self.root / "verified.patch"
+        with patch.object(team_model.model, "api_key", return_value="local-only") as key, \
+                patch.object(team_model.model, "request_review", return_value=json.dumps(reply).encode()) as send:
+            preview = repair.suggest(self.repo, r, diagnosis="unexpected write")
+            self.assertTrue(preview["preview"])
+            digest = preview["digest"]
+            self.assertNotEqual(digest, team_model.prepare(self.repo, self.base, self.first)["digest"])
+            with self.assertRaises(ValueError):
+                repair.suggest(self.repo, r, diagnosis="updated", approved=digest, output=out)
+            with self.assertRaises(ValueError):
+                repair.suggest(self.repo, r, diagnosis="unexpected write", approved=digest,
+                               output=self.repo / "bad.patch")
+            key.assert_not_called()
+            send.assert_not_called()
+            result = repair.suggest(self.repo, r, diagnosis="unexpected write", approved=digest, output=out)
+            self.assertTrue(result["requires_review"])
+            self.assertFalse(result["tested"])
+            self.assertFalse(result["applied_to_worktree"])
+            self.assertEqual(out.read_bytes(), text.encode())
+            with self.assertRaises(ValueError):
+                repair.suggest(self.repo, r, diagnosis="unexpected write", approved=digest, output=out)
+            send.assert_called_once()
+        self.assertEqual(self.git("rev-parse", "HEAD"), before)
+        self.assertEqual(self.git("status", "--porcelain"), "")
+
+    def test_repair_rejects_bad_response_unsafe_input_and_out_of_scope(self):
+        r = self._blocked()
+        for reason in ("manual_replan", "failed:security", "scan_incomplete"):
+            with self.assertRaises(ValueError):
+                repair.suggest(self.repo, dict(r, blockers=[reason]))
+        with self.assertRaises(ValueError):
+            repair.suggest(self.repo, r, diagnosis="authorization: Bearer example-value")
+        other = self.change("different\n", "policy.json")
+        bad_patch = self.git("diff", self.first, other) + "\n"
+        out = self.root / "out.patch"
+        digest = repair.suggest(self.repo, r)["digest"]
+        with patch.object(team_model.model, "api_key", return_value="test-secret"), \
+                patch.object(team_model.model, "request_review") as send:
+            for text in ("bad", "test-secret", "new file mode 100644", bad_patch):
+                reply = {"choices": [{"message": {"content": json.dumps({"patch": text})}}]}
+                send.return_value = json.dumps(reply).encode()
+                with self.assertRaises(ValueError):
+                    repair.suggest(self.repo, r, approved=digest, output=out)
+                self.assertFalse(out.exists())
+
+    def test_repair_rejects_ambiguous_answers_and_refusals(self):
+        choice = {"message": {"content": json.dumps({"patch": "some text"})}}
+        for obj in ({"choices": [choice, choice]}, {"choices": [choice], "error": "upstream"},
+                    {"choices": [dict(choice, message=dict(choice["message"], refusal="refused"))]}):
+            with self.subTest(obj), self.assertRaises(ValueError):
+                repair._patch(json.dumps(obj).encode(), "test-not-a-key")
+
+    def test_conflict_preview_includes_both_sides(self):
+        self.git("checkout", "-b", "other", self.base)
+        self.snapshot.update(base=self.change("if offline: return\nwrite()\n"), mergeable=False)
+        report = self.assess()
+        preview = repair.prepare(self.repo, report)
+        body = json.loads(preview["request"]["messages"][1]["content"])
+        self.assertIn("offline", body["base_changes"][0]["patch"])
+        self.assertIn("paused", body["candidate"][0]["patch"])
+
+    def test_cli_snapshot_base_policy_and_exit_codes(self):
+        source = self.root / "source.json"
+        output = self.root / "out.json"
+        source.write_text(json.dumps(self.snapshot))
+        args = ["run", "--repo", str(self.repo), "--snapshot", str(source),
+                "--expect-base", self.base, "--base-policy", "policy.json", "--json"]
+        with redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+            self.assertEqual(main(args), 0)
+            self.assertEqual(main(args + ["--require-ready"]), 1)
+            self.assertEqual(main(args + ["--expect-head", "e"*40]), 2)
+            self.snapshot.update(approvals=["peer"])
+            source.write_text(json.dumps(self.snapshot))
+            self.assertEqual(main(args + ["--require-ready", "--out", str(output)]), 0)
+            self.assertTrue(json.loads(output.read_text())["ready"])
+            self.assertEqual(main(args + ["--out", str(output)]), 2)
+            self.assertEqual(main(args + ["--history", str(self.repo / "state.sqlite")]), 2)

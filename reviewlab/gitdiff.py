@@ -7,9 +7,10 @@ import re
 
 def read_git(repo, *args):
     # 从绝对路径指定仓库，忽略调用者注入的同名 Git 环境变量。
-    env = {key: val for key, val in os.environ.items() if not key.startswith("GIT_")}
+    env = {k: os.environ[k] for k in ("PATH", "SystemRoot", "WINDIR", "TEMP", "TMP", "HOME")
+           if k in os.environ}
     env.update(GIT_NO_LAZY_FETCH="1", GIT_TERMINAL_PROMPT="0", GIT_OPTIONAL_LOCKS="0",
-               GIT_NO_REPLACE_OBJECTS="1", GIT_CONFIG_NOSYSTEM="1", LC_ALL="C")
+               GIT_NO_REPLACE_OBJECTS="1", GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, LC_ALL="C")
     command = ["git", "--no-pager", "-C", str(Path(repo).resolve()),
                "-c", "protocol.allow=never", "-c", "core.fsmonitor=false",
                "-c", "core.hooksPath=/dev/null", *args]

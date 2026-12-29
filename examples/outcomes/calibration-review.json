@@ -1,0 +1,35 @@
+{
+  "dataset_id": "772145914869ecc14c218183cf23478635ab22747f52eff503e60a7fe7f746c8",
+  "version": "synthetic-1",
+  "split": "calibration",
+  "reviewer_version": "simulated-checker-2",
+  "results": [
+    {
+      "case_id": "C101",
+      "base": "051f7c2c51101970a9ae33158135b410d7c5207a",
+      "head": "2449142f9314f42a03da408d1b56729f3b822ce8",
+      "complete": true,
+      "findings": [
+        {
+          "issue": "wrong_target",
+          "path": "storage/save.py",
+          "line": 29
+        }
+      ]
+    },
+    {
+      "case_id": "C102",
+      "base": "e9163becddc3ede7d3a70acaed034d52be9d2bf9",
+      "head": "6df7311b9ddd6d039f5033f9ea67b2241ab33205",
+      "complete": true,
+      "findings": []
+    },
+    {
+      "case_id": "C103",
+      "base": "1e8f68acc7431609e6974bd5849631775ed28bb0",
+      "head": "bc967813ad024a7cec801a8841aa516ba3a645af",
+      "complete": true,
+      "findings": []
+    }
+  ]
+}

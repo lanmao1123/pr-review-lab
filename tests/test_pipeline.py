@@ -119,6 +119,57 @@ class LocalTests(unittest.TestCase):
                 self.observe()
             self.doc[field] = saved
 
+    def test_import_line_side_and_preserve_evidence_per_source(self):
+        one, two = self.doc["findings"]
+        one.update(evidence="第一条触发条件", test="第一种断言")
+        two.update(evidence="第二条触发条件", test="第二种断言")
+        self.doc["findings"] += [dict(one, side="LEFT"), dict(two)]
+        new, old = self.observe()["findings"]
+        self.assertEqual((new["side"], old["side"]), ("RIGHT", "LEFT"))
+        self.assertEqual(new["sources"], ["fixture", "second"])
+        self.assertEqual([row["test"] for row in new["details"]], [one["test"], two["test"]])
+        self.assertEqual(old["evidence"], one["evidence"])
+        self.assertEqual(old["test"], one["test"])
+
+    def test_import_rejects_unbound_or_untrusted_details(self):
+        row = self.doc["findings"][0]
+        for invalid in (dict(row, side="old"), dict(row, line=3), dict(row, line=True),
+                        dict(row, issue="secret = 'synthetic'"), dict(row, evidence="漏了测试"),
+                        dict(row, evidence="风险", test="两\n行"), dict(row, approved=True)):
+            self.doc["findings"] = [invalid]
+            with self.subTest(row=invalid), self.assertRaises(ValueError):
+                self.observe()
+        self.doc["findings"] = []
+        self.doc.update(merge_base="0"*40)
+        with self.assertRaises(ValueError):
+            self.observe()
+        self.doc.update(merge_base=self.doc["base"], observe_only=True)
+        with self.assertRaises(ValueError):
+            self.observe()  # 不允许损坏的团队报告降级成人工格式。
+
+    def test_duplicate_json_field_does_not_echo_raw_value(self):
+        self.record.write_text('{"untrusted-label":1,"untrusted-label":2}', encoding="utf-8")
+        with self.assertRaises(ValueError) as caught:
+            pipeline.read_json(self.record)
+        self.assertNotIn("untrusted-label", str(caught.exception))
+
+    def test_historical_team_reports_only_replay_exact_unchanged_observations(self):
+        with patch.object(pipeline.team_model, "changed_lines", return_value={"RIGHT": [8]}), \
+                patch.object(pipeline.team_model, "verify_report", side_effect=ValueError) as strict:
+            for case, count in (("before", 1), ("after", 0)):
+                path = ROOT / "data" / "recorded" / "team" / (case + ".json")
+                diff = dict(base=pipeline.BASE, head=pipeline.HEADS[case], merge_base=pipeline.BASE,
+                            paths=(pipeline.TARGET,))
+                self.assertEqual(len(pipeline.external(path, diff, self.repo)), count)
+                strict.assert_not_called()
+                doc = pipeline.read_json(path)
+                doc["digest"] = "0" * 64
+                self.record.write_text(json.dumps(doc), encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    pipeline.external(self.record, diff, self.repo)
+                strict.assert_called_once()
+                strict.reset_mock()
+
 
 if __name__ == "__main__":
     unittest.main()

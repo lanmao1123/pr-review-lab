@@ -1,0 +1,119 @@
+"""Run a generic PR review without executing candidate code."""
+import argparse
+import json
+import os
+from pathlib import Path
+import sqlite3
+import subprocess
+import sys
+
+from . import demo, flow, gate, github, gitdiff, outcomes, render, repair, steward
+from .model import unique
+from .pipeline import read_json
+
+
+def parser():
+    root = argparse.ArgumentParser(description="通用 PR 检查、风险分级、修复验证和发布回测", allow_abbrev=False)
+    commands = root.add_subparsers(dest="command", required=True)
+    trial = commands.add_parser("demo", help="断网演练内循环，不创建仓库或 PR")
+    trial.add_argument("--json", action="store_true")
+    run = commands.add_parser("run", help="核对指定仓库的一版 PR", allow_abbrev=False)
+    run.add_argument("--repo", required=True, help="已有完整 base 与 head 对象的本地 Git 仓库")
+    sources = run.add_mutually_exclusive_group(required=True)
+    sources.add_argument("--github", help="只读访问 GitHub.com，填写 owner/repo")
+    sources.add_argument("--snapshot", type=Path, help="本地可信采集器提供的离线 JSON 快照")
+    run.add_argument("--pr", type=int, help="GitHub PR 编号")
+    run.add_argument("--expect-head", help="事件携带的候选完整 SHA，改变则中止")
+    run.add_argument("--expect-base", help="事件携带的基线完整 SHA，改变则中止")
+    config = run.add_mutually_exclusive_group()
+    config.add_argument("--policy", type=Path, help="可信策略文件，勿使用来自候选分支的配置")
+    config.add_argument("--base-policy", help="从 --expect-base 指定的 Git 对象读取仓库内策略")
+    model = run.add_mutually_exclusive_group()
+    model.add_argument("--review-report", type=Path, help="导入团队模型报告，只提供发现，不抵消检查")
+    model.add_argument("--send-approved", help="手动指定已预览的完整请求摘要，发送一次模型请求，可能计费")
+    run.add_argument("--history", type=Path, help="可选私有 SQLite 历史库，保存在被评审仓库外")
+    run.add_argument("--require-ready", action="store_true", help="未满足合并条件时返回退出码 1")
+    run.add_argument("--json", action="store_true")
+    run.add_argument("--out", type=Path, help="独占创建本次 JSON 报告，不覆盖旧证据")
+    probe = commands.add_parser("steward", help="在临时 Git 对象库核对冲突和候选补丁")
+    probe.add_argument("--repo", required=True)
+    probe.add_argument("--base", required=True, help="目标分支完整 SHA")
+    probe.add_argument("--head", required=True, help="候选提交完整 SHA")
+    probe.add_argument("--patch", help="待核对的修复补丁，必须基于当前候选提交")
+    fix = commands.add_parser("suggest", allow_abbrev=False, help="预览修复请求，单独授权后生成并核对候选补丁")
+    fix.add_argument("--repo", required=True)
+    fix.add_argument("--report", required=True, type=Path, help="run --out 生成的阻断报告")
+    fix.add_argument("--diagnosis", default="", help="可选，人工脱敏后的失败断言")
+    fix.add_argument("--send-approved", help="已核对的修复请求摘要，可能计费")
+    fix.add_argument("--patch-out", type=Path, help="仓库外的新 .patch 文件")
+    commands.add_parser("outcomes", help="发布归因、评估集冻结、回测与基线比较，详见 outcomes --help")
+    return root
+
+
+def run(args):
+    gate.require((args.pr is not None) == (args.github is not None), "--github 与 --pr 必须一起使用")
+    if args.base_policy is not None:
+        gate.require(args.expect_base and gate.SHA.fullmatch(args.expect_base)
+                     and gate._valid_path(args.base_policy), "读取基线策略需要完整 --expect-base 与相对路径")
+        ref = f"{args.expect_base}:{args.base_policy}"
+        length = int(gitdiff.read_git(args.repo, "cat-file", "-s", ref))
+        gate.require(length <= 262144, "策略过大")
+        policy = gate.validate_policy(json.loads(gitdiff.read_git(args.repo, "cat-file", "blob", ref),
+                                                 object_pairs_hook=unique))
+    else:
+        policy = gate.read_policy(args.policy)
+    if args.out:
+        gate.require(not args.out.exists() and not args.out.is_symlink(), "报告已存在，请使用新文件名")
+    if args.history:
+        root = Path(args.repo).resolve()
+        gate.require(not args.history.resolve().is_relative_to(root), "评审历史需放在目标仓库外部")
+    if args.github is not None:
+        snapshot = github.fetch_snapshot(args.github, args.pr, policy)
+        source = "github"
+    else:
+        snapshot = gate.validate_snapshot(read_json(args.snapshot))
+        source = "synthetic" if snapshot.get("source") == "synthetic" else "snapshot"
+    review = read_json(args.review_report) if args.review_report else None
+    gate.require(args.review_report is None or isinstance(review, dict), "请提供有效的模型意见对象")
+    report = flow.assess(args.repo, snapshot, policy, history=args.history,
+                         source=source,
+                         review=review,
+                         approved=args.send_approved, expected_head=args.expect_head, expected_base=args.expect_base)
+    text = json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False)
+    if args.out:
+        with os.fdopen(os.open(args.out, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600),
+                       "w", encoding="utf-8") as stream:
+            stream.write(text + "\n")
+    print(text if args.json else render.markdown(report))
+    return int(args.require_ready and not report["ready"])
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] == "outcomes":
+        return outcomes.main(argv[1:])
+    args = parser().parse_args(argv)
+    try:
+        if args.command == "run":
+            return run(args)
+        if args.command == "suggest":
+            data = repair.suggest(args.repo, read_json(args.report), diagnosis=args.diagnosis,
+                                  approved=args.send_approved, output=args.patch_out)
+            print(json.dumps(data, ensure_ascii=False, indent=2))
+            return 0
+        if args.command == "steward":
+            data = steward.probe(args.repo, args.base, args.head, args.patch)
+            print(json.dumps(data, ensure_ascii=False, indent=2))
+            return int(data["patch_applies"] is False or bool(data.get("remaining_conflicts", data["conflicts"])))
+        rows = demo.demo()
+        print(json.dumps(rows, ensure_ascii=False, indent=2) if args.json else render.demo_table(rows))
+        return 0
+    except (ValueError, OSError, RecursionError, subprocess.TimeoutExpired, sqlite3.Error) as err:
+        message = str(err) if type(err) in (ValueError, github.GitHubError) and str(err).isprintable() else (
+            "检查失败，请核对输入、文件权限、Git 对象和历史库")
+        print(message, file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

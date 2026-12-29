@@ -11,3 +11,9 @@
 - `cr.py` 是默认离线复验入口，`team_review.py` 对真实仓库先做只读预览。严禁自动确认预览摘要或用模型意见代替审批。
 - 不将用户代码、模型地址、真实密钥、私有审查报告提交到仓库。data/recorded 只收录公开教学 PR 的固定结果。
 - 回归时同时运行 `python3 cr.py` 和 `python3 -m unittest discover -v`。固定补丁版本与模型记录必须一致，不可忽略摘要不匹配。
+
+## 2026-12-29
+
+- 通用入口为 `python3 -m reviewlab` 或 `python3 cr.py run`，策略在 `data/gate.json`。保留原来的教学入口和独立的校准基线。改动通用流程后追加运行 `python3 -m reviewlab demo` 与 `python3 -m reviewlab outcomes demo`。
+- GitHub 适配器只读，其他平台接入受信快照。候选代码和候选策略不得在持有凭据的控制进程执行。外部报告只补充发现，不能充当有效批准。修复预览独立确认，使用临时对象库检查，不回写目标仓库。CI 模板只放在 examples 下。
+- 仅将合成案例纳入测试。用户仓库快照、SQLite 历史、候选补丁、线上归因、真实模型配置和私有报告不得提交。外循环的校准、盲测与采纳相互独立。

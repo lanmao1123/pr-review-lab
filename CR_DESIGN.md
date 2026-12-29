@@ -34,7 +34,7 @@ python3 cr.py --json
 python3 cr.py --repo ../your-repo --base main --head feature/example --json
 ```
 
-可以把评审意见从已有工具导出为本地 JSON。将下例的 `base`、`head` 替换为上条命令返回的两个完整提交号，路径改为实际变更文件。每行发现需有文件名、正整数行号、同一问题的稳定编号与来源。行号和问题真实性仍需人工核对。
+可以把评审意见从已有工具导出为本地 JSON。将下例的 `base`、`head` 替换为上条命令返回的两个完整提交号，路径改为实际变更文件。每条发现需有文件名、真实变更行号、稳定的问题编号与来源。人工记录省略 `side` 时按新增行 `RIGHT` 处理，标注删除处用 `LEFT` 和旧行号。`evidence` 和 `test` 可成对提供。是否确实发生回归仍须用测试或业务记录核对。
 
 ```json
 {
@@ -51,7 +51,11 @@ python3 cr.py --repo ../your-repo --base main --head feature/example --json
 python3 cr.py --repo ../your-repo --base main --head feature/example --findings findings.json
 ```
 
-版本或路径不匹配时拒绝导入。对同一路径、行号和问题编号去重，保留每个来源。受保护路径和有待查意见的变更优先处理。可用 `--policy` 指向团队自行审核的[策略副本](TEAM.md)。本地模式没有真实测试和审批数据，外部意见一律标为待核对。退出码 0 仅表示报告生成成功，不能作为放行信号。
+版本或路径不匹配时拒绝导入。按路径、侧别、行号和问题编号聚合，保留来源、依据及复验步骤。团队模型报告还会复算当前请求摘要，详见[模型接入](TEAM_MODEL.md)。受保护路径和有待查意见的变更优先处理。可用 `--policy` 指向团队自行审核的[策略副本](TEAM.md)。本地模式没有真实测试和审批数据，外部意见一律标为待核对。退出码 0 仅表示报告生成成功，不能作为放行信号。
+
+## 通用决策与复验
+
+`python3 cr.py run` 和 `python3 -m reviewlab run` 使用独立的[通用策略](data/gate.json)，可读取 GitHub 或离线快照。指定 `--require-ready` 才将合并准备度映射到退出码。接入前请确认[检查可信边界和策略字段](docs/gate.md)。教学入口的 `data/policy.json` 和 `data/calibration.json` 保留原来的实验语义。
 
 ## 官方源码和本地实现的边界
 

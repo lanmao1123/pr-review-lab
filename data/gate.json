@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "checks": {"ci": null, "security": null, "ai-review": null},
+  "reviewers": [],
+  "low_paths": ["docs/*.md", "docs/*.txt", "docs/*.rst", "README.md", "CONTRIBUTING.md"],
+  "high_paths": [".github/*", ".review/*", ".gitmodules", "CODEOWNERS", "*/CODEOWNERS", "auth/*", "*/auth/*", "billing/*", "*/billing/*", "migrations/*", "*/migrations/*", "*.sql", "Dockerfile*", "*/Dockerfile*"],
+  "high_signals": ["guard_removed", "security_alert", "conflict_marker"],
+  "max_files": 20,
+  "max_lines": 400,
+  "people": {"low": 0, "normal": 1, "high": 2},
+  "min_reviews": {"low": 0, "normal": 1, "high": 1},
+  "max_rounds": 3,
+  "proof_required": {}
+}
