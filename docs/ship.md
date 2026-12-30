@@ -26,6 +26,10 @@ python3 -m reviewlab outcomes demo
 | 两位同事对当前版本批准 | 2 / 2 | 满足本地策略 |
 | 平台报告已合并 | 2 / 2 | 等待发布归因 |
 
+## 只读检查 Gitea 上的 PR
+
+使用 `--gitea owner/repo --gitea-url "$GITEA_SITE" --pr 1`，按[接入与验收说明](../examples/gitea/README.md)配置作者、复核名单和检查发布者。检查要求绑定 PR 编号、基线和当前候选提交。保留平台原生分支保护。
+
 ## 只读检查 GitHub 上的 PR
 
 从可信工具目录运行。目标仓库只需包含基线和候选提交的 Git 对象，无需切换工作分支。下面用本仓的公开 PR 举例，执行时请换成仍开放的 PR。需要登录 gh。相同 PR 的后续复查沿用同一个私有目录。

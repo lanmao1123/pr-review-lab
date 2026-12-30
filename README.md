@@ -2,11 +2,11 @@
 
 在一条 PR 上，哪些检查失败了，哪些风险需要人判断，新版本还要请谁看？发布后发现的缺陷，下一轮能否提前拦住？
 
-本仓库把这两组问题分别做成可执行的检查和回测。支持本地 Git、GitHub.com 只读采集和其他平台的 JSON 快照。适用于不同语言和项目。只需要 Python 3.10+ 标准库和 Git，隔离冲突检查需要 Git 2.38+。
+本仓库把这两组问题分别做成可执行的检查和回测。支持本地 Git、GitHub.com 和 Gitea 只读采集，以及其他平台的 JSON 快照。适用于不同语言和项目。只需要 Python 3.10+ 标准库和 Git，隔离冲突检查需要 Git 2.38+。
 
 ## ReviewLab Ship
 
-[使用说明](docs/ship.md) · [GitHub Actions 只读模板](examples/ship/README.md) · [代码和提示词来源](third_party/anthropic/NOTICE.md) · [MIT 许可证](LICENSE)
+[使用说明](docs/ship.md) · [Gitea 接入与验收](examples/gitea/README.md) · [GitHub Actions 只读模板](examples/ship/README.md) · [代码和提示词来源](third_party/anthropic/NOTICE.md) · [MIT 许可证](LICENSE)
 
 运行 `python3 -m reviewlab ship-demo`，看一次保存错误如何在两人已批准时仍被 CI 拦住，修复后为什么要重新计票。七个状态均为合成输入，不联网。
 

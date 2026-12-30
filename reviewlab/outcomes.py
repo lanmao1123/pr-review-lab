@@ -99,7 +99,7 @@ def _merged(raw):
         _require("\\" not in path and ":" not in path
                  and not set(path.split("/")) & {"", "..", "."}, "需使用仓库内相对路径")
     row["source"] = raw.get("source", "unknown")
-    _require(row["source"] in ("github", "snapshot", "synthetic", "unknown"), "未知采集来源")
+    _require(row["source"] in ("github", "gitea", "snapshot", "synthetic", "unknown"), "未知采集来源")
     row["review_source"] = raw.get("review_source", "unavailable")
     _require(row["review_source"] in ("report", "live", "check", "unavailable"), "未知审查来源")
     row["findings"] = _findings(row["findings"], change, extra=True)

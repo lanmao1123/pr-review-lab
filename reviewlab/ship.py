@@ -104,7 +104,8 @@ def finish(report, last, crew, policy):
         report.update(ready=False, status="waiting")
     report["ship"] = dict(version=1, crew=crew, required=required, floor_risk=risk,
                           evaluated_risk=current["risk"], enforced=False)
-    report.update(risk=risk, reasons=list(dict.fromkeys(report["reasons"] + reasons)))
+    base_reasons = report["reasons"] if report["risk"] == risk else []
+    report.update(risk=risk, reasons=list(dict.fromkeys(base_reasons + reasons)))
 
 
 def demo():

@@ -7,7 +7,7 @@ import sqlite3
 import subprocess
 import sys
 
-from . import batches, demo, flow, gate, github, gitdiff, outcomes, render, repair, ship, steward
+from . import batches, demo, flow, gate, gitea, github, gitdiff, outcomes, render, repair, ship, steward
 from .model import unique
 from .pipeline import read_json
 
@@ -23,9 +23,11 @@ def parser():
     run.add_argument("--repo", required=True, help="已有完整 base 与 head 对象的本地 Git 仓库")
     sources = run.add_mutually_exclusive_group(required=True)
     sources.add_argument("--github", help="只读访问 GitHub.com，填写 owner/repo")
+    sources.add_argument("--gitea", help="只读采集 Gitea 同仓 PR，填写 owner/repo")
+    run.add_argument("--gitea-url", help="可信 Gitea 根地址，须显式指定，令牌由 GITEA_TOKEN 提供")
     sources.add_argument("--snapshot", type=Path, help="本地可信采集器提供的离线 JSON 快照")
     run.add_argument("--use-gh", action="store_true", help="可信本机使用已登录 gh 核对讨论及 Actions")
-    run.add_argument("--pr", type=int, help="GitHub PR 编号")
+    run.add_argument("--pr", type=int, help="GitHub 或 Gitea PR 编号")
     run.add_argument("--expect-head", help="事件携带的候选完整 SHA，改变则中止")
     run.add_argument("--expect-base", help="事件携带的基线完整 SHA，改变则中止")
     config = run.add_mutually_exclusive_group()
@@ -62,7 +64,9 @@ def parser():
 
 
 def run(args):
-    gate.require((args.pr is not None) == (args.github is not None), "--github 与 --pr 必须一起使用")
+    gate.require((args.pr is not None) == (args.snapshot is None), "远程采集必须配合 --pr，快照不接受 --pr")
+    gate.require((args.gitea is not None) == (args.gitea_url is not None),
+                 "--gitea 与 --gitea-url 必须一起使用")
     if args.base_policy is not None:
         gate.require(args.expect_base and gate.SHA.fullmatch(args.expect_base)
                      and gate._valid_path(args.base_policy), "读取基线策略需要完整 --expect-base 与相对路径")
@@ -82,6 +86,10 @@ def run(args):
     if args.github is not None:
         snapshot = github.fetch_snapshot(args.github, args.pr, policy, use_gh=args.use_gh, repo=args.repo)
         source = "github"
+    elif args.gitea is not None:
+        snapshot = gitea.collect(args.gitea_url, args.gitea, args.pr, policy,
+                                 expected_head=args.expect_head, expected_base=args.expect_base)
+        source = "gitea"
     else:
         snapshot = gate.validate_snapshot(read_json(args.snapshot))
         source = "synthetic" if snapshot.get("source") == "synthetic" else "snapshot"
@@ -118,7 +126,7 @@ def run(args):
     review = read_json(args.review_report) if args.review_report else None
     gate.require(args.review_report is None or isinstance(review, dict), "请提供有效的模型意见对象")
     report = flow.assess(args.repo, snapshot, policy, history=args.history,
-                         source=source, use_gh=args.use_gh, batch=batch,
+                         source=source, use_gh=args.use_gh, batch=batch, gitea_url=args.gitea_url,
                          ship_mode=args.command == "ship", crew_approved=args.crew_approved,
                          review=review, disposition=read_json(args.disposition) if args.disposition else None,
                          approved=args.send_approved, expected_head=args.expect_head, expected_base=args.expect_base)
@@ -152,7 +160,7 @@ def main(argv=None):
         print(json.dumps(rows, ensure_ascii=False, indent=2) if args.json else render.demo_table(rows))
         return 0
     except (ValueError, OSError, RecursionError, subprocess.TimeoutExpired, sqlite3.Error) as err:
-        message = str(err) if type(err) in (ValueError, github.GitHubError) and str(err).isprintable() else (
+        message = str(err) if type(err) in (ValueError, github.GitHubError, gitea.GiteaError) and str(err).isprintable() else (
             "检查失败，请核对输入、文件权限、Git 对象和历史库")
         print(message, file=sys.stderr)
         return 2

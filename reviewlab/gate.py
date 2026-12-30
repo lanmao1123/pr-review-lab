@@ -189,7 +189,8 @@ def decide(s, change, policy, *, findings=(), review_origin=None, single_validat
     if review_origin == "simulation" and checks[ai] == "pass":
         checks[ai] = "unknown"
     verified = review_origin in ("provider", "crew") or (review_origin == "single" and single_validator == SINGLE_VALIDATOR)
-    if verified and policy["checks"][ai] is None and checks[ai] == "unknown":
+    # Gitea requires a published, PR-bound receipt from the trusted account.
+    if verified and s.get("source") != "gitea" and policy["checks"][ai] is None and checks[ai] == "unknown":
         checks[ai] = "fail" if findings else "pass"
     votes = quorum(s, policy, result["risk"])
     hard, waiting = [], []

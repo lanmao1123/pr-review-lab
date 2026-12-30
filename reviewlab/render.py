@@ -13,7 +13,7 @@ LABELS = {"blocked": "阻断", "waiting": "等待", "ready": "满足本策略条
 RISKS = {"low": "低", "normal": "一般", "high": "高"}
 
 
-SOURCES = {"snapshot": "外部快照", "synthetic": "合成演练", "github": "GitHub 只读采集"}
+SOURCES = {"snapshot": "外部快照", "synthetic": "合成演练", "github": "GitHub 只读采集", "gitea": "Gitea 只读采集"}
 MODES = {"initial": "首次审查", "full": "全量复查", "delta": "增量复查", "refresh": "状态刷新"}
 CAUSES = {"intent_changed": "PR 描述或目标已变化",
           "base_or_policy_changed": "基线或策略已更新", "scope_or_risk_changed": "范围或风险已扩大",
@@ -65,6 +65,8 @@ def markdown(r):
            f"有效独立复核 {len(q['voters'])} / 至少 {q['reviews_needed']}，还缺 {q['missing']}。",
            "", "| 必需检查 | 当前提交 |", "| --- | --- |"]
     out.extend(f"| {plain(name)} | {STATES[state]} |" for name, state in r["checks"].items())
+    if r["source"] == "gitea":
+        out.extend(["", "本地策略只给出复核建议。Gitea 分支保护仍可能要求更多批准或检查。"])
     for name, code in r.get("check_reasons", {}).items():
         out.extend(["", plain(name) + " · " + CHECK_REASONS.get(code, "检查来源未证实")])
     for title, key in (("阻断", "blockers"), ("等待", "pending")):

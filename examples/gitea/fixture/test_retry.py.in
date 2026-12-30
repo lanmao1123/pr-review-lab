@@ -1,0 +1,47 @@
+"""Run the same tests against each version of the synthetic checkout."""
+import unittest
+
+from payment.retry import charge
+
+
+class Gateway:
+    """Only requests with the same ID are deduplicated."""
+
+    def __init__(self, *events):
+        self.events = iter(events)
+        self.ledger = set()
+        self.attempts = 0
+
+    def __call__(self, request_id):
+        self.attempts += 1
+        event = next(self.events, "ok")
+        if event == "lost_request":
+            raise TimeoutError
+        self.ledger.add(request_id)
+        if event == "lost_response":
+            raise TimeoutError
+        return "paid"
+
+
+class RetryTests(unittest.TestCase):
+    def test_lost_response_does_not_double_charge(self):
+        gateway = Gateway("lost_request", "lost_request", "lost_response")
+        result = charge(gateway, "order-A")
+        self.assertEqual(len(gateway.ledger), 1, "同一订单出现重复记账")
+        self.assertEqual(result, "unknown" if gateway.attempts == 3 else "paid")
+
+    def test_success_ends_retries(self):
+        gateway = Gateway()
+        self.assertEqual(charge(gateway, "order-A"), "paid")
+        self.assertEqual(gateway.attempts, 1)
+
+    def test_different_orders_are_not_deduplicated(self):
+        gateway = Gateway()
+        charge(gateway, "order-A")
+        charge(gateway, "order-B")
+        self.assertEqual(len(gateway.ledger), 2)
+
+    def test_exhausted_retries_leave_result_unknown(self):
+        gateway = Gateway(*(["lost_request"] * 4))
+        self.assertEqual(charge(gateway, "order-A"), "unknown")
+        self.assertFalse(gateway.ledger)

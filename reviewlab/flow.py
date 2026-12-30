@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 import sqlite3
 
-from . import batches, gate, gitdiff, github, inspection, ship, steward, team_model
+from . import batches, gate, gitdiff, gitea, github, inspection, ship, steward, team_model
 from .gate import require
 
 
@@ -181,9 +181,13 @@ def _issues(s, policy, last, rows, disposition, coverage, mode):
 
 def assess(repo, snapshot, policy, *, source="snapshot", history=None, review=None,
            approved=None, expected_head=None, expected_base=None, disposition=None, use_gh=False, batch=None,
-           history_mode=None, ship_mode=False, crew_approved=None):
+           history_mode=None, ship_mode=False, crew_approved=None, gitea_url=None):
     s = gate.validate_snapshot(snapshot)
     gate.validate_policy(policy)
+    require((source == "gitea") == bool(gitea_url), "Gitea 采集需绑定可信站点")
+    if source == "gitea":
+        require(s.get("source") == "gitea", "只接受原生 Gitea 快照")
+        source_id = gate.policy_id(gitea_url.rstrip("/"))
     require(expected_head is None or expected_head == s["head"], "候选版本已经变化")
     require(expected_base is None or expected_base == s["base"], "基线已经变化")
     require(sum(x is not None for x in (review, approved, batch, disposition, crew_approved)) <= 1,
@@ -203,6 +207,8 @@ def assess(repo, snapshot, policy, *, source="snapshot", history=None, review=No
     require(not last or ("ship" in last) == ship_mode, "请为 ship 和 run 使用独立的历史库")
     if last:
         require(last["source"] == source, "请将不同来源的事件写入独立历史库")
+        if source == "gitea":
+            require(last.get("source_id") == source_id, "Gitea 站点变化，请使用独立历史库")
     if s["merged"]:
         require(last and last["head"] == s["head"], "合并归档需要相同候选的历史记录")
         # The base branch may have advanced since merge. Freeze evidence from the actual candidate.
@@ -234,6 +240,8 @@ def assess(repo, snapshot, policy, *, source="snapshot", history=None, review=No
                 current, floor, high = _approval_state(s, last, rev)
                 marker = gate.decide(current, change, policy, findings=pending, revision=dict(rev),
                                      incomplete=True)
+                if source == "gitea":
+                    marker["source_id"] = source_id
                 marker.update(history_mode=history_mode, source=source, review_source="unavailable",
                               crew_interrupted=True, incomplete_review=True, dispositions=closed,
                               disposition_binding=binding, intent_id=s.get("intent_id"),
@@ -254,8 +262,12 @@ def assess(repo, snapshot, policy, *, source="snapshot", history=None, review=No
             review = team_model.review(repo, s["base"], s["head"], approved)
             live_digest = review["digest"]
             review_source = "live"
-        if source == "github":
-            latest = github.fetch_snapshot(s["repository"], s["number"], policy, use_gh=use_gh, repo=repo)
+        if source in ("github", "gitea"):
+            if source == "github":
+                latest = github.fetch_snapshot(s["repository"], s["number"], policy, use_gh=use_gh, repo=repo)
+            else:
+                latest = gitea.collect(gitea_url, s["repository"], s["number"], policy,
+                                       expected_head=s["head"], expected_base=s["base"])
             require(all(latest.get(k) == s.get(k) for k in ("repository", "number", "base", "head", "author", "intent_id")),
                     "模型返回时 PR 已变化。本次结果不再有效，请重新预览")
             s = gate.validate_snapshot(latest)
@@ -319,6 +331,9 @@ def assess(repo, snapshot, policy, *, source="snapshot", history=None, review=No
                   signal_terms_id=gate.policy_id(policy.get("signal_terms", {})),
                   finding_delta={"new": len(now-before), "repeated": len(now & before),
                                  "not_redetected": len(before-detected) if reviewed else None})
+    if source == "gitea":
+        result.update(source_id=source_id, status_ids=s.get("status_ids", {}),
+                      approval_ids=s.get("approval_ids", {}))
     if ship_mode:
         result["crew_interrupted"] = interrupted
         ship.finish(result, last, crew, policy)
