@@ -1,9 +1,9 @@
 name: ReviewLab self-verification
 "on":
   push:
-    branches: ['feat/portable-review-workflow', 'verify/**']
+    branches: ['feat/reviewlab-ship', 'feat/portable-review-workflow', 'verify/**']
   pull_request:
-    branches: ['main', 'verify/**']
+    branches: ['main', 'feat/portable-review-workflow', 'verify/**']
     types: [opened, synchronize, reopened, ready_for_review]
 
 permissions:
@@ -41,6 +41,7 @@ jobs:
           python3 lab.py demo
           python3 cr.py
           python3 -m reviewlab demo
+          python3 -m reviewlab ship-demo
           python3 -m reviewlab outcomes demo
 
   security:

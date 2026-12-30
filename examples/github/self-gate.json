@@ -63,7 +63,7 @@
     "path": ".github/workflows/self-verify.yml",
     "workflow_id": 472977605,
     "pins": {
-      ".github/workflows/self-verify.yml": "d8004b746075cedd7de0df2c93aa60fe930e4186",
+      ".github/workflows/self-verify.yml": "3625a8e7f173a80e1167f306d599a4974902767a",
       "tools/self_verify.py": "c191ec74f2c28ab34fc3ad25e281554672a7c1b4",
       "reviewlab/gitdiff.py": "a6636ec6ed703090cb4a5ab65534c13d1d7b5eed",
       "reviewlab/__init__.py": "f2a903565bc0630607505f01275b3b792a44e0ef",

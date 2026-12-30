@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 import sqlite3
 
-from . import batches, gate, gitdiff, github, inspection, steward, team_model
+from . import batches, gate, gitdiff, github, inspection, ship, steward, team_model
 from .gate import require
 
 
@@ -102,8 +102,9 @@ def save(path, last_id, report):
         current = con.execute("SELECT max(id) FROM runs WHERE repo=? AND pr=?", key).fetchone()[0]
         require(current == last_id, "较新的检查已写入，丢弃并发旧结果并重新采集")
         now = dt.datetime.now(dt.timezone.utc).isoformat()
-        con.execute("INSERT INTO runs(repo,pr,at,head,body) VALUES(?,?,?,?,?)",
-                    (*key, now, report["head"], json.dumps(report, ensure_ascii=False)))
+        return con.execute(
+            "INSERT INTO runs(repo,pr,at,head,body) VALUES(?,?,?,?,?)",
+            (*key, now, report["head"], json.dumps(report, ensure_ascii=False))).lastrowid
 
 
 def _finding_ids(rows):
@@ -180,12 +181,12 @@ def _issues(s, policy, last, rows, disposition, coverage, mode):
 
 def assess(repo, snapshot, policy, *, source="snapshot", history=None, review=None,
            approved=None, expected_head=None, expected_base=None, disposition=None, use_gh=False, batch=None,
-           history_mode=None):
+           history_mode=None, ship_mode=False, crew_approved=None):
     s = gate.validate_snapshot(snapshot)
     gate.validate_policy(policy)
     require(expected_head is None or expected_head == s["head"], "候选版本已经变化")
     require(expected_base is None or expected_base == s["base"], "基线已经变化")
-    require(sum(x is not None for x in (review, approved, batch, disposition)) <= 1,
+    require(sum(x is not None for x in (review, approved, batch, disposition, crew_approved)) <= 1,
             "审查来源和处置操作必须分开")
     require(disposition is None or (history and review is None and approved is None and not s["merged"]),
             "处置需要单独运行，指定可信历史库，且 PR 未合并")
@@ -195,7 +196,11 @@ def assess(repo, snapshot, policy, *, source="snapshot", history=None, review=No
     require(history_mode in ("trusted", "simulation") and (approved is None or not simulated)
             and (batch is None or type(batch) is (batches.Session if simulated else batches.ProviderSession)),
             "模拟与实发的历史不能混用")
+    require(crew_approved is None or (ship_mode and history and not simulated and
+            expected_head == s["head"] and expected_base == s["base"] and not s["merged"]),
+            "Ship 外发需要固定版本及独立可信历史")
     idx, last = prior(history, s, history_mode)
+    require(not last or ("ship" in last) == ship_mode, "请为 ship 和 run 使用独立的历史库")
     if last:
         require(last["source"] == source, "请将不同来源的事件写入独立历史库")
     if s["merged"]:
@@ -207,6 +212,9 @@ def assess(repo, snapshot, policy, *, source="snapshot", history=None, review=No
                       steward=[], archived_from_history=True)
         save(history, idx, result)
         return result
+    if ship_mode:
+        # Without a review ID, a replayed snapshot cannot prove a new approval.
+        s = dict(s, approvals=list(s.get("approval_ids", {})))
     diff = gitdiff.inspect(repo, s["base"], s["head"])
     require(diff["base"] == s["base"] and diff["head"] == s["head"], "Git 对象与 PR 版本不符")
     change = inspection.inspect_change(repo, diff, policy)
@@ -214,10 +222,29 @@ def assess(repo, snapshot, policy, *, source="snapshot", history=None, review=No
     ai = policy.get("roles", gate.DEFAULT_ROLES)["ai"]
     review_source = "check" if s["checks"].get(ai) in ("pass", "fail") else "unavailable"
     findings, live_digest = [], None
-    coverage = None
-    if approved is not None or batch is not None:
+    coverage = crew = None
+    if approved is not None or batch is not None or crew_approved is not None:
         require(not s["merged"] and not s.get("closed"), "关闭或合并后不可送审")
-        if batch is not None:
+        if crew_approved is not None:
+            def checkpoint(rows):
+                # Persist BEFORE sending and after each positive result. A failed last
+                # request must not resurrect a prior pass on the same commit.
+                nonlocal idx
+                pending, closed, binding = _issues(s, policy, last, rows, None, None, history_mode)
+                current, floor, high = _approval_state(s, last, rev)
+                marker = gate.decide(current, change, policy, findings=pending, revision=dict(rev),
+                                     incomplete=True)
+                marker.update(history_mode=history_mode, source=source, review_source="unavailable",
+                              crew_interrupted=True, incomplete_review=True, dispositions=closed,
+                              disposition_binding=binding, intent_id=s.get("intent_id"),
+                              prediction=last.get("prediction") if last and rev["mode"] == "refresh" else None,
+                              last_review_id=high, retired_review_id=floor)
+                ship.finish(marker, last, None, policy)
+                idx = save(history, idx, marker)
+
+            findings, crew = ship.review(repo, s, policy, crew_approved, checkpoint)
+            review_source = "live"
+        elif batch is not None:
             provider = type(batch) is batches.ProviderSession
             coverage = batch.run(repo, s, policy)
             require(coverage["source"] == ("provider" if provider else "simulation"), "分批来源不匹配")
@@ -232,11 +259,20 @@ def assess(repo, snapshot, policy, *, source="snapshot", history=None, review=No
             require(all(latest.get(k) == s.get(k) for k in ("repository", "number", "base", "head", "author", "intent_id")),
                     "模型返回时 PR 已变化。本次结果不再有效，请重新预览")
             s = gate.validate_snapshot(latest)
+            require(not ship_mode or not any(s.get(k) for k in ("closed", "merged", "draft", "fork")),
+                    "模型返回时 PR 已不可送审")
     if review is not None:
         findings = team_model.verify_report(repo, s["base"], s["head"], review)
         if approved is None:
             review_source = "report"
-    if last and rev["mode"] == "refresh" and approved is None and batch is None:
+    if (last and rev["mode"] == "refresh" and approved is None and batch is None
+            and crew_approved is None):
+        if ship_mode and review is None and last["ship"]["crew"] and not any(
+                s.get(k) for k in ("closed", "draft", "fork")):
+            old = last["ship"]["crew"]
+            if ship.plan(repo, s, policy)["digest"] == old["digest"]:
+                crew = old
+                review_source = "live"
         if review is None and last["review_source"] == "report":
             review_source = last["review_source"]
         if last.get("live_digest") and last.get("single_validator") == gate.SINGLE_VALIDATOR:
@@ -247,7 +283,8 @@ def assess(repo, snapshot, policy, *, source="snapshot", history=None, review=No
     # Freeze the first complete pre-disposition prediction for this exact revision.
     # Open items may contain prior heads or omit adjudicated false alarms.
     prediction = last.get("prediction") if last and rev["mode"] == "refresh" else None
-    if not simulated and prediction is None and (review is not None or coverage and coverage["complete"]):
+    reviewed = crew_approved is not None or review is not None or coverage is not None
+    if not simulated and prediction is None and reviewed and (not coverage or coverage["complete"]):
         prediction = dict(base=s["base"], head=s["head"], findings=findings,
                           source="report" if review is not None and approved is None else "live")
     detected = _finding_ids(findings)
@@ -256,10 +293,12 @@ def assess(repo, snapshot, policy, *, source="snapshot", history=None, review=No
     if coverage is None and last and rev["mode"] == "refresh" and review is None:
         batch_digest = last.get("batch_digest")
     s, floor, high = _approval_state(s, last, rev)
-    incomplete = bool(last and last.get("incomplete_review"))
+    interrupted = bool(last and last.get("crew_interrupted") and crew_approved is None)
+    incomplete = bool(last and last.get("incomplete_review") and not last.get("crew_interrupted"))
     if coverage:
         incomplete = not coverage["complete"]
-    origin = "single" if live_digest else None
+    incomplete = interrupted or incomplete
+    origin = "single" if live_digest else ("crew" if crew else None)
     if simulated:
         origin = review_source = "simulation"
     elif coverage and coverage["complete"]:
@@ -279,7 +318,10 @@ def assess(repo, snapshot, policy, *, source="snapshot", history=None, review=No
                   retired_review_id=floor, last_review_id=high, live_digest=live_digest,
                   signal_terms_id=gate.policy_id(policy.get("signal_terms", {})),
                   finding_delta={"new": len(now-before), "repeated": len(now & before),
-                                 "not_redetected": len(before-detected) if review is not None or coverage is not None else None})
+                                 "not_redetected": len(before-detected) if reviewed else None})
+    if ship_mode:
+        result["crew_interrupted"] = interrupted
+        ship.finish(result, last, crew, policy)
     result["steward"] = steward.tasks(result)
     save(history, idx, result)
     return result

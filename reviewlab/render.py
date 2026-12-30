@@ -20,7 +20,7 @@ CAUSES = {"intent_changed": "PR 描述或目标已变化",
           "previous_commit_unavailable": "找不到上次提交", "history_rewritten": "提交历史已改写",
           "same_scope": "范围未扩大", "same_head": "同一版本", "initial": "新记录"}
 STATES = {"fail": "失败", "pass": "通过", "pending": "执行中", "unknown": "缺少可信结果"}
-MESSAGES = {"incomplete_review": "分批审查存在缺口或未完成",
+MESSAGES = {"incomplete_review": "模型审查存在缺口或未完成",
             "unresolved_threads": "仍有未解决讨论", "discussions_unknown": "讨论状态待确认",
             "merge_conflict": "存在合并冲突", "changes_requested": "仍有待解决的修改请求",
             "manual_replan": "复查达到上限", "open_findings": "仍有待验证的审查意见",
@@ -70,6 +70,15 @@ def markdown(r):
     for title, key in (("阻断", "blockers"), ("等待", "pending")):
         if r[key]:
             out.extend(["", f"**{title}**　" + "、".join(map(reason, r[key]))])
+    if r.get("ship"):
+        crew = r["ship"]["crew"]
+        out.extend(["", "### ReviewLab Ship · 观察结果", "",
+                    f"独立复核下限 {q['reviews_needed']} 人，作者不计票。仅供当前仓库按策略判断。"])
+        if crew:
+            out.append(f"三路审查 · {plain(crew['model'])} · 影响 {plain(crew['worst'])} · "
+                       + plain(crew["reason"]))
+        else:
+            out.append("本次没有匹配的三路模型结果，按可用检查和规则评估。")
     if r.get("coverage"):
         out.extend(["", batch_progress(r["coverage"])])
     if rev["paths"]:

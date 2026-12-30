@@ -7,7 +7,7 @@ import sqlite3
 import subprocess
 import sys
 
-from . import batches, demo, flow, gate, github, gitdiff, outcomes, render, repair, steward
+from . import batches, demo, flow, gate, github, gitdiff, outcomes, render, repair, ship, steward
 from .model import unique
 from .pipeline import read_json
 
@@ -17,7 +17,9 @@ def parser():
     commands = root.add_subparsers(dest="command", required=True)
     trial = commands.add_parser("demo", help="断网演练内循环，不创建仓库或 PR")
     trial.add_argument("--json", action="store_true")
-    run = commands.add_parser("run", help="核对指定仓库的一版 PR", allow_abbrev=False)
+    show = commands.add_parser("ship-demo", help="断网演练 Ship 的三档风险、失败阻断和复审")
+    show.add_argument("--json", action="store_true")
+    run = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
     run.add_argument("--repo", required=True, help="已有完整 base 与 head 对象的本地 Git 仓库")
     sources = run.add_mutually_exclusive_group(required=True)
     sources.add_argument("--github", help="只读访问 GitHub.com，填写 owner/repo")
@@ -35,11 +37,15 @@ def parser():
     model.add_argument("--disposition", type=Path, help="经核实的处置 JSON，需绑定当前发现、版本及可信历史")
     model.add_argument("--batch-preview", action="store_true", help="完整分批预览，不请求模型")
     model.add_argument("--batch-approved", help="人工核对整套预览后指定本轮清单摘要")
+    model.add_argument("--crew-preview", action="store_true", help="ship 专用，预览两路缺陷审查和影响分类的三次请求")
+    model.add_argument("--crew-approved", help="ship 专用，核对完整清单后发送三次独立请求，可能计费")
     run.add_argument("--batch-cache", type=Path, help="受信控制端专用的仓外私有缓存目录")
     run.add_argument("--history", type=Path, help="可选私有 SQLite 历史库，保存在被评审仓库外")
     run.add_argument("--require-ready", action="store_true", help="未满足合并条件时返回退出码 1")
     run.add_argument("--json", action="store_true")
     run.add_argument("--out", type=Path, help="独占创建本次 JSON 报告，不覆盖旧证据")
+    commands.add_parser("run", parents=[run], help="核对指定仓库的一版 PR", allow_abbrev=False)
+    commands.add_parser("ship", parents=[run], help="独立复核、可选三路审查与风险分级", allow_abbrev=False)
     probe = commands.add_parser("steward", help="在临时 Git 对象库核对冲突和候选补丁")
     probe.add_argument("--repo", required=True)
     probe.add_argument("--base", required=True, help="目标分支完整 SHA")
@@ -80,6 +86,18 @@ def run(args):
         snapshot = gate.validate_snapshot(read_json(args.snapshot))
         source = "synthetic" if snapshot.get("source") == "synthetic" else "snapshot"
     gate.require(bool(args.batch_cache) == (args.batch_approved is not None), "分批发送须单独指定私有缓存目录")
+    if args.crew_preview or args.crew_approved is not None:
+        gate.require(args.command == "ship" and args.expect_base == snapshot["base"]
+                     and args.expect_head == snapshot["head"], "三路审查必须使用 ship 并固定 --expect-base 与 --expect-head")
+        if args.crew_preview:
+            gate.require(args.out and not args.out.resolve().is_relative_to(Path(args.repo).resolve())
+                         and not args.require_ready, "请指定仓外 --out 保存完整预览，预览不能作门禁")
+            plan = ship.plan(args.repo, snapshot, policy)
+            with os.fdopen(os.open(args.out, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600),
+                           "w", encoding="utf-8") as stream:
+                json.dump(plan, stream, ensure_ascii=False, indent=2)
+            print(json.dumps({"preview": True, "requests": list(plan["requests"]), "digest": plan["digest"]}))
+            return 0
     batch = None
     if args.batch_preview or args.batch_approved is not None:
         gate.require(args.expect_base == snapshot["base"] and args.expect_head == snapshot["head"]
@@ -101,6 +119,7 @@ def run(args):
     gate.require(args.review_report is None or isinstance(review, dict), "请提供有效的模型意见对象")
     report = flow.assess(args.repo, snapshot, policy, history=args.history,
                          source=source, use_gh=args.use_gh, batch=batch,
+                         ship_mode=args.command == "ship", crew_approved=args.crew_approved,
                          review=review, disposition=read_json(args.disposition) if args.disposition else None,
                          approved=args.send_approved, expected_head=args.expect_head, expected_base=args.expect_base)
     text = json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False)
@@ -118,7 +137,7 @@ def main(argv=None):
         return outcomes.main(argv[1:])
     args = parser().parse_args(argv)
     try:
-        if args.command == "run":
+        if args.command in ("run", "ship"):
             return run(args)
         if args.command == "suggest":
             data = repair.suggest(args.repo, read_json(args.report), diagnosis=args.diagnosis,
@@ -129,7 +148,7 @@ def main(argv=None):
             data = steward.probe(args.repo, args.base, args.head, args.patch)
             print(json.dumps(data, ensure_ascii=False, indent=2))
             return int(data["patch_applies"] is False or bool(data.get("remaining_conflicts", data["conflicts"])))
-        rows = demo.demo()
+        rows = ship.demo() if args.command == "ship-demo" else demo.demo()
         print(json.dumps(rows, ensure_ascii=False, indent=2) if args.json else render.demo_table(rows))
         return 0
     except (ValueError, OSError, RecursionError, subprocess.TimeoutExpired, sqlite3.Error) as err:

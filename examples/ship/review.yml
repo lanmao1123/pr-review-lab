@@ -1,0 +1,14 @@
+# Event signal only. Keep this name in sync with gate.yml.
+name: ReviewLab PR signal
+"on":
+  pull_request:
+    types: [opened, reopened, synchronize, edited, ready_for_review, converted_to_draft]
+  pull_request_review:
+    types: [submitted, edited, dismissed]
+permissions: {}
+jobs:
+  signal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: echo "Request a fresh read-only assessment on the default branch."

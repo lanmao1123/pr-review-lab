@@ -4,6 +4,16 @@
 
 本仓库把这两组问题分别做成可执行的检查和回测。支持本地 Git、GitHub.com 只读采集和其他平台的 JSON 快照。适用于不同语言和项目。只需要 Python 3.10+ 标准库和 Git，隔离冲突检查需要 Git 2.38+。
 
+## ReviewLab Ship
+
+[使用说明](docs/ship.md) · [GitHub Actions 只读模板](examples/ship/README.md) · [代码和提示词来源](third_party/anthropic/NOTICE.md) · [MIT 许可证](LICENSE)
+
+运行 `python3 -m reviewlab ship-demo`，看一次保存错误如何在两人已批准时仍被 CI 拦住，修复后为什么要重新计票。七个状态均为合成输入，不联网。
+
+真实仓库用 `python3 -m reviewlab ship --help`。默认只读核对 PR，可选两路独立缺陷审查和一路影响分类，兼容 DeepSeek 等 OpenAI 协议模型。工具输出待办和独立复核人数，不代替人投票，也不会自动合并。已有 `run` 的策略口径不变，请给 Ship 单独的历史库。
+
+这是社区独立实现。部分代码和提示词来自 Anthropic 发布的 MIT 示例 [pr-review-crew](https://github.com/anthropics/claude-quickstarts/tree/9089c6a3c9cee90dcc882aacad5a7b79589d890d/pr-review-crew)。托管版 Claude Ship 的完整后台、自动推送和线上监控不包含在本仓库内。
+
 ## 一分钟验证两个循环
 
 在仓库根目录运行。Windows 可将 `python3` 换成 `py -3`。下面的演练全部使用合成输入，无网络调用，无需密钥。
