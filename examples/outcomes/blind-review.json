@@ -1,0 +1,40 @@
+{
+  "dataset_id": "f72d07c66051d3d590a48ed48cccc1f7551ad9484c076f9a1b64e55d3616ebff",
+  "version": "synthetic-1",
+  "split": "blind",
+  "reviewer_version": "simulated-checker-2",
+  "results": [
+    {
+      "case_id": "C201",
+      "base": "1298601ddd188174e9b4e984d17c91b3f7a49832",
+      "head": "17bce59da66f282f08b43cef4854993ed55c1de1",
+      "complete": true,
+      "findings": [
+        {
+          "issue": "duplicate_flush",
+          "path": "storage/flush.py",
+          "line": 33
+        },
+        {
+          "issue": "retry_budget",
+          "path": "storage/flush.py",
+          "line": 57
+        }
+      ]
+    },
+    {
+      "case_id": "C202",
+      "base": "b894f7ae662de2e0d40d003073c95d41c06283d5",
+      "head": "5f46bd18a0897335146858d070b6282ea98bc79e",
+      "complete": true,
+      "findings": []
+    },
+    {
+      "case_id": "C203",
+      "base": "12ae60d9861479e2bc0b7e5137052e6105c3e119",
+      "head": "b005635f6dfa8f15c8172cc331fd8bca10901e26",
+      "complete": true,
+      "findings": []
+    }
+  ]
+}

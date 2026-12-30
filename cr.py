@@ -2,6 +2,7 @@
 import argparse
 import json
 import subprocess
+import sys
 
 from reviewlab.pipeline import DATA, local, replay
 
@@ -31,14 +32,19 @@ def explain(report):
           f"{report['signal_count']} 条外部信号归为 {len(report['findings'])} 项。")
     for row in report["findings"]:
         path = json.dumps(row["path"], ensure_ascii=False)
-        print(f"  {path}:{row['line']}  {row['issue']}  来源 {'、'.join(row['sources'])}")
+        print(f"  {path}:{row['line']} {row['side']}  {row['issue']}  来源 {'、'.join(row['sources'])}")
+        for detail in row.get("details", []):
+            print(f"    依据 {detail['evidence']}\n    复验 {detail['test']}")
     print("优先复核" if report["tier"] == "priority" else "常规人工复核")
     print("。".join(policy["reasons"]))
     print("本地观察未运行目标代码，外部意见均待验证，保持原有审批要求。")
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    if sys.argv[1:2] and sys.argv[1] in ("demo", "run", "steward", "suggest", "outcomes"):
+        from reviewlab.__main__ import main as workflow
+        raise SystemExit(workflow(sys.argv[1:]))
+    parser = argparse.ArgumentParser(description=__doc__, epilog="通用工作流请执行 python3 cr.py run --help，断网演练可运行 python3 cr.py demo")
     parser.add_argument("--reviews", help="回放目录，含 before.json 和 after.json")
     parser.add_argument("--repo", help="受信的本地 Git 仓库，使用时须指定 --base")
     parser.add_argument("--base", help="目标分支或完整 SHA")

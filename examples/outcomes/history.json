@@ -1,0 +1,447 @@
+{
+  "reports": [
+    {
+      "repository": "sample/batch-store",
+      "number": 101,
+      "base": "051f7c2c51101970a9ae33158135b410d7c5207a",
+      "head": "2449142f9314f42a03da408d1b56729f3b822ce8",
+      "merge_sha": "ea32353a9345bc7ae8374bb79d2212d13968e106",
+      "merged": true,
+      "risk": "normal",
+      "policy_id": "a53c68b7d70825ea42d0c8b5279a495f35ce9c81efd302b5686c86ce22da6329",
+      "change": {
+        "paths": [
+          "storage/save.py"
+        ],
+        "lines": 18,
+        "signals": [],
+        "warnings": []
+      },
+      "review_source": "report",
+      "findings": [],
+      "signal_terms_id": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "source": "synthetic",
+      "prediction": {
+        "base": "051f7c2c51101970a9ae33158135b410d7c5207a",
+        "head": "2449142f9314f42a03da408d1b56729f3b822ce8",
+        "source": "report",
+        "findings": []
+      }
+    },
+    {
+      "repository": "sample/batch-store",
+      "number": 102,
+      "base": "e9163becddc3ede7d3a70acaed034d52be9d2bf9",
+      "head": "6df7311b9ddd6d039f5033f9ea67b2241ab33205",
+      "merge_sha": "60189fbbbf3d16a4b9f3affcda265d40a1407df9",
+      "merged": true,
+      "risk": "normal",
+      "policy_id": "a53c68b7d70825ea42d0c8b5279a495f35ce9c81efd302b5686c86ce22da6329",
+      "change": {
+        "paths": [
+          "storage/save.py"
+        ],
+        "lines": 12,
+        "signals": [],
+        "warnings": []
+      },
+      "review_source": "report",
+      "findings": [],
+      "signal_terms_id": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "source": "synthetic",
+      "prediction": {
+        "base": "e9163becddc3ede7d3a70acaed034d52be9d2bf9",
+        "head": "6df7311b9ddd6d039f5033f9ea67b2241ab33205",
+        "source": "report",
+        "findings": []
+      }
+    },
+    {
+      "repository": "sample/batch-store",
+      "number": 103,
+      "base": "1e8f68acc7431609e6974bd5849631775ed28bb0",
+      "head": "bc967813ad024a7cec801a8841aa516ba3a645af",
+      "merge_sha": "fafbe4b35a291590eda69d911735a5510be00c30",
+      "merged": true,
+      "risk": "high",
+      "policy_id": "a53c68b7d70825ea42d0c8b5279a495f35ce9c81efd302b5686c86ce22da6329",
+      "change": {
+        "paths": [
+          "legacy/format.py"
+        ],
+        "lines": 8,
+        "signals": [],
+        "warnings": []
+      },
+      "review_source": "report",
+      "findings": [
+        {
+          "issue": "truncation",
+          "path": "legacy/format.py",
+          "line": 21
+        }
+      ],
+      "signal_terms_id": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "source": "synthetic",
+      "prediction": {
+        "base": "1e8f68acc7431609e6974bd5849631775ed28bb0",
+        "head": "bc967813ad024a7cec801a8841aa516ba3a645af",
+        "source": "report",
+        "findings": [
+          {
+            "issue": "truncation",
+            "path": "legacy/format.py",
+            "line": 21
+          }
+        ]
+      }
+    },
+    {
+      "repository": "sample/batch-store",
+      "number": 201,
+      "base": "1298601ddd188174e9b4e984d17c91b3f7a49832",
+      "head": "17bce59da66f282f08b43cef4854993ed55c1de1",
+      "merge_sha": "af310317438da31f107cb5a0714e59bac6901297",
+      "merged": true,
+      "risk": "normal",
+      "policy_id": "a53c68b7d70825ea42d0c8b5279a495f35ce9c81efd302b5686c86ce22da6329",
+      "change": {
+        "paths": [
+          "storage/flush.py"
+        ],
+        "lines": 41,
+        "signals": [],
+        "warnings": []
+      },
+      "review_source": "report",
+      "findings": [
+        {
+          "issue": "duplicate_flush",
+          "path": "storage/flush.py",
+          "line": 33
+        }
+      ],
+      "signal_terms_id": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "source": "synthetic",
+      "prediction": {
+        "base": "1298601ddd188174e9b4e984d17c91b3f7a49832",
+        "head": "17bce59da66f282f08b43cef4854993ed55c1de1",
+        "source": "report",
+        "findings": [
+          {
+            "issue": "duplicate_flush",
+            "path": "storage/flush.py",
+            "line": 33
+          }
+        ]
+      }
+    },
+    {
+      "repository": "sample/batch-store",
+      "number": 202,
+      "base": "b894f7ae662de2e0d40d003073c95d41c06283d5",
+      "head": "5f46bd18a0897335146858d070b6282ea98bc79e",
+      "merge_sha": "6ad363d2e1cef6a1b627d2af1cb74302fbe12204",
+      "merged": true,
+      "risk": "low",
+      "policy_id": "a53c68b7d70825ea42d0c8b5279a495f35ce9c81efd302b5686c86ce22da6329",
+      "change": {
+        "paths": [
+          "docs/cli.md"
+        ],
+        "lines": 5,
+        "signals": [],
+        "warnings": []
+      },
+      "review_source": "report",
+      "findings": [],
+      "signal_terms_id": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "source": "synthetic",
+      "prediction": {
+        "base": "b894f7ae662de2e0d40d003073c95d41c06283d5",
+        "head": "5f46bd18a0897335146858d070b6282ea98bc79e",
+        "source": "report",
+        "findings": []
+      }
+    },
+    {
+      "repository": "sample/batch-store",
+      "number": 203,
+      "base": "12ae60d9861479e2bc0b7e5137052e6105c3e119",
+      "head": "b005635f6dfa8f15c8172cc331fd8bca10901e26",
+      "merge_sha": "189d058ef1cf9a4cca2821f713d54a9c8043425f",
+      "merged": true,
+      "risk": "high",
+      "policy_id": "a53c68b7d70825ea42d0c8b5279a495f35ce9c81efd302b5686c86ce22da6329",
+      "change": {
+        "paths": [
+          "legacy/theme.py"
+        ],
+        "lines": 7,
+        "signals": [],
+        "warnings": []
+      },
+      "review_source": "report",
+      "findings": [
+        {
+          "issue": "missing_default",
+          "path": "legacy/theme.py",
+          "line": 13
+        }
+      ],
+      "signal_terms_id": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "source": "synthetic",
+      "prediction": {
+        "base": "12ae60d9861479e2bc0b7e5137052e6105c3e119",
+        "head": "b005635f6dfa8f15c8172cc331fd8bca10901e26",
+        "source": "report",
+        "findings": [
+          {
+            "issue": "missing_default",
+            "path": "legacy/theme.py",
+            "line": 13
+          }
+        ]
+      }
+    }
+  ],
+  "releases": [
+    {
+      "repository": "sample/batch-store",
+      "release": "v1",
+      "published_at": "2026-01-01T00:00:00Z",
+      "merges": [
+        "ea32353a9345bc7ae8374bb79d2212d13968e106",
+        "fafbe4b35a291590eda69d911735a5510be00c30"
+      ]
+    },
+    {
+      "repository": "sample/batch-store",
+      "release": "v1.1",
+      "published_at": "2026-01-03T00:00:00Z",
+      "merges": [
+        "60189fbbbf3d16a4b9f3affcda265d40a1407df9"
+      ]
+    },
+    {
+      "repository": "sample/batch-store",
+      "release": "v2",
+      "published_at": "2026-02-01T00:00:00Z",
+      "merges": [
+        "af310317438da31f107cb5a0714e59bac6901297",
+        "6ad363d2e1cef6a1b627d2af1cb74302fbe12204",
+        "189d058ef1cf9a4cca2821f713d54a9c8043425f"
+      ]
+    }
+  ],
+  "events": [
+    {
+      "id": "E1",
+      "repository": "sample/batch-store",
+      "release": "v1",
+      "kind": "incident",
+      "observed_at": "2026-01-01T12:00:00Z",
+      "evidence": "复现实验先选 A 后切换 B，B 被改写。"
+    },
+    {
+      "id": "E2",
+      "repository": "sample/batch-store",
+      "release": "v1",
+      "kind": "rollback",
+      "observed_at": "2026-01-02T12:00:00Z",
+      "evidence": "回退保存模块后，双目标对照恢复。"
+    },
+    {
+      "id": "E3",
+      "repository": "sample/batch-store",
+      "release": "v1",
+      "kind": "fix",
+      "observed_at": "2026-01-03T12:00:00Z",
+      "evidence": "PR 102 保存初始目标并通过原始回归。"
+    },
+    {
+      "id": "E4",
+      "repository": "sample/batch-store",
+      "release": "v1.1",
+      "kind": "normal",
+      "observed_at": "2026-01-10T12:00:00Z",
+      "evidence": "七天观察期无错误写入，交叉写入测试通过。"
+    },
+    {
+      "id": "E5",
+      "repository": "sample/batch-store",
+      "release": "v1",
+      "kind": "normal",
+      "observed_at": "2026-01-08T12:00:00Z",
+      "evidence": "日志渲染快照和七天宽度抽检通过。"
+    },
+    {
+      "id": "E6",
+      "repository": "sample/batch-store",
+      "release": "v2",
+      "kind": "defect",
+      "observed_at": "2026-02-01T12:00:00Z",
+      "evidence": "测试环境重现重复落盘和无限重试。"
+    },
+    {
+      "id": "E7",
+      "repository": "sample/batch-store",
+      "release": "v2",
+      "kind": "performance",
+      "observed_at": "2026-02-01T12:00:00Z",
+      "evidence": "合成负载中写入 P95 由 80ms 升至 230ms。"
+    },
+    {
+      "id": "E8",
+      "repository": "sample/batch-store",
+      "release": "v2",
+      "kind": "reliability",
+      "observed_at": "2026-02-02T12:00:00Z",
+      "evidence": "模拟断连后超时率超过既定预算。"
+    },
+    {
+      "id": "E9",
+      "repository": "sample/batch-store",
+      "release": "v2",
+      "kind": "canary_failure",
+      "observed_at": "2026-02-02T12:00:00Z",
+      "evidence": "灰度的错误率超过可接受值，终止扩大比例。"
+    },
+    {
+      "id": "E10",
+      "repository": "sample/batch-store",
+      "release": "v2",
+      "kind": "normal",
+      "observed_at": "2026-02-08T12:00:00Z",
+      "evidence": "文档示例逐项检查通过，七天内未观察到该项问题。"
+    },
+    {
+      "id": "E11",
+      "repository": "sample/batch-store",
+      "release": "v2",
+      "kind": "normal",
+      "observed_at": "2026-02-08T12:00:00Z",
+      "evidence": "两种主题与缺省主题的七天抽检均通过。"
+    }
+  ],
+  "cases": [
+    {
+      "case_id": "C101",
+      "repository": "sample/batch-store",
+      "number": 101,
+      "merge_sha": "ea32353a9345bc7ae8374bb79d2212d13968e106",
+      "head": "2449142f9314f42a03da408d1b56729f3b822ce8",
+      "events": [
+        "E1",
+        "E2",
+        "E3"
+      ],
+      "group": "save",
+      "split": "calibration",
+      "reviewer": "simulated-owner",
+      "rationale": "切换目标可复现写错记录。回退后恢复，修复版本绑定原目标。写入路径影响持久化。",
+      "expected_findings": [
+        {
+          "issue": "wrong_target",
+          "path": "storage/save.py",
+          "line": 29
+        }
+      ],
+      "expected_risk": "high"
+    },
+    {
+      "case_id": "C102",
+      "repository": "sample/batch-store",
+      "number": 102,
+      "merge_sha": "60189fbbbf3d16a4b9f3affcda265d40a1407df9",
+      "head": "6df7311b9ddd6d039f5033f9ea67b2241ab33205",
+      "events": [
+        "E4"
+      ],
+      "group": "save",
+      "split": "calibration",
+      "reviewer": "simulated-owner",
+      "rationale": "修复版本观察七天并通过目标切换回归，写入路径仍应高风险复核。",
+      "expected_findings": [],
+      "expected_risk": "high"
+    },
+    {
+      "case_id": "C103",
+      "repository": "sample/batch-store",
+      "number": 103,
+      "merge_sha": "fafbe4b35a291590eda69d911735a5510be00c30",
+      "head": "bc967813ad024a7cec801a8841aa516ba3a645af",
+      "events": [
+        "E5"
+      ],
+      "group": "g103",
+      "split": "calibration",
+      "reviewer": "simulated-owner",
+      "rationale": "只改日志对齐，边界宽度测试通过，不影响主业务路径。",
+      "expected_findings": [],
+      "expected_risk": "normal"
+    },
+    {
+      "case_id": "C201",
+      "repository": "sample/batch-store",
+      "number": 201,
+      "merge_sha": "af310317438da31f107cb5a0714e59bac6901297",
+      "head": "17bce59da66f282f08b43cef4854993ed55c1de1",
+      "events": [
+        "E6",
+        "E7",
+        "E8",
+        "E9"
+      ],
+      "group": "g201",
+      "split": "blind",
+      "reviewer": "simulated-owner",
+      "rationale": "灰度重复落盘且重试缺少次数上限，影响写入延迟和可用性。",
+      "expected_findings": [
+        {
+          "issue": "duplicate_flush",
+          "path": "storage/flush.py",
+          "line": 33
+        },
+        {
+          "issue": "retry_budget",
+          "path": "storage/flush.py",
+          "line": 57
+        }
+      ],
+      "expected_risk": "high"
+    },
+    {
+      "case_id": "C202",
+      "repository": "sample/batch-store",
+      "number": 202,
+      "merge_sha": "6ad363d2e1cef6a1b627d2af1cb74302fbe12204",
+      "head": "5f46bd18a0897335146858d070b6282ea98bc79e",
+      "events": [
+        "E10"
+      ],
+      "group": "g202",
+      "split": "blind",
+      "reviewer": "simulated-owner",
+      "rationale": "仅更新示例，页面和命令校验通过。",
+      "expected_findings": [],
+      "expected_risk": "low"
+    },
+    {
+      "case_id": "C203",
+      "repository": "sample/batch-store",
+      "number": 203,
+      "merge_sha": "189d058ef1cf9a4cca2821f713d54a9c8043425f",
+      "head": "b005635f6dfa8f15c8172cc331fd8bca10901e26",
+      "events": [
+        "E11"
+      ],
+      "group": "g203",
+      "split": "blind",
+      "reviewer": "simulated-owner",
+      "rationale": "缺省主题由调用方指定，测试和灰度观察均正常，属于常规改动。",
+      "expected_findings": [],
+      "expected_risk": "normal"
+    }
+  ]
+}

@@ -6,3 +6,8 @@ __pycache__/
 *.local.json
 *.patch
 dist/
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+.reviewlab-local/

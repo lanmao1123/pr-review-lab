@@ -1,10 +1,42 @@
-# PR 审批实践课
+# ReviewLab · 通用 PR 评审与风险分级
 
-让团队用两个真实 PR 回答一个问题。AI 代码审查都通过了，为什么修改 6 个文件的变更拿到了 Claude 的批准，只改 1 个文件的变更还需要同事复核？
+在一条 PR 上，哪些检查失败了，哪些风险需要人判断，新版本还要请谁看？发布后发现的缺陷，下一轮能否提前拦住？
 
-本项目是独立教学实现，适合小组练习和观察现有流程。公开运行记录、离线推演和真实 Claude Code 调用分开呈现。所有输出都只供人参考，程序没有发布评论、投批准票或合并 PR 的接口。
+本仓库把这两组问题分别做成可执行的检查和回测。支持本地 Git、GitHub.com 只读采集和其他平台的 JSON 快照。适用于不同语言和项目。只需要 Python 3.10+ 标准库和 Git，隔离冲突检查需要 Git 2.38+。
 
-## 一分钟上手
+## ReviewLab Ship
+
+[使用说明](docs/ship.md) · [GitHub Actions 只读模板](examples/ship/README.md) · [代码和提示词来源](third_party/anthropic/NOTICE.md) · [MIT 许可证](LICENSE)
+
+运行 `python3 -m reviewlab ship-demo`，看一次保存错误如何在两人已批准时仍被 CI 拦住，修复后为什么要重新计票。七个状态均为合成输入，不联网。
+
+真实仓库用 `python3 -m reviewlab ship --help`。默认只读核对 PR，可选两路独立缺陷审查和一路影响分类，兼容 DeepSeek 等 OpenAI 协议模型。工具输出待办和独立复核人数，不代替人投票，也不会自动合并。已有 `run` 的策略口径不变，请给 Ship 单独的历史库。
+
+这是社区独立实现。部分代码和提示词来自 Anthropic 发布的 MIT 示例 [pr-review-crew](https://github.com/anthropics/claude-quickstarts/tree/9089c6a3c9cee90dcc882aacad5a7b79589d890d/pr-review-crew)。托管版 Claude Ship 的完整后台、自动推送和线上监控不包含在本仓库内。
+
+## 一分钟验证两个循环
+
+在仓库根目录运行。Windows 可将 `python3` 换成 `py -3`。下面的演练全部使用合成输入，无网络调用，无需密钥。
+
+```sh
+python3 -m reviewlab demo
+python3 -m reviewlab outcomes demo
+python3 -m unittest discover -v
+```
+
+| 要核对的环节 | 输入与判断 | 继续阅读 |
+| --- | --- | --- |
+| 当前 PR | 从项目基线计算完整差异。检查 CI、安全扫描和模型结论，按风险决定真人要求。失败时即使票够仍会阻断 | [一条 PR 的全流程](docs/gate.md) |
+| 更新与复查 | 记录版本、审批和发现。区分状态刷新、增量复查和全量重审，不把旧版票挪给新版 | [版本与审批](docs/gate.md#版本与审批) |
+| 模型与修复 | OpenAI 兼容接口，可切换模型。定位新增行和删除行。修复建议独立授权，在临时 Git 对象库校验 | [模型配置](TEAM_MODEL.md) · [修复助手](docs/gate.md#修复助手) |
+| GitHub | 核对当前候选 SHA、检查来源、审查资格及冲突。支持 Markdown、JSON 和供 CI 使用的退出码 | [GitHub 接入](docs/github.md) · [未启用的工作流模板](examples/github/reviewlab.yml) |
+| 合并后 | 人工确认发布问题归因。冻结校准集和盲测集，分别对比审查漏报、误报、风险低估和高估 | [发布与基线回测](docs/outcomes.md) |
+
+参考 [Anthropic 的工程复盘](https://claude.dev/blog/our-prs-doubled-every-45-days/)。这里使用独立实现。实际项目先配置[可信策略](data/gate.json)。默认未绑定任何 GitHub 检查来源，缺少可信结果会等待。工具不颁发批准票，不推送、不合并、不部署，保留项目已有的 CI 和发布流程。
+
+## 原有教学练习
+
+AI 审查都通过了，为什么修改 6 个文件的变更拿到了 Claude 的批准，只改 1 个文件的变更仍需要同事复核？这部分用公开记录、离线推演和团队练习回答这个问题。
 
 下载仓库 ZIP 后解压，或克隆仓库，在包含 `cr.py` 的目录打开终端。Python 3.10 及以上即可，无需安装依赖或提供密钥。前两条命令均可断网使用。
 
@@ -66,7 +98,7 @@ python3 lab.py simulate --ci unknown
 
 `simulate` 默认使用 6 个文件、120 行、普通代码路径、有写权限的真人、已通过的审查和 CI。只有首个路径会被 `--path` 指定，其余均为合成的普通文件。
 
-本地策略参考 [Anthropic SDK 审批配置](https://github.com/anthropics/claude-agent-sdk-python/blob/6194733ee06e0a032d1c34afaafe0363d23aeb1e/.claude/approvals.yml#L5-L55)。教学版增加了 CI、证据与特殊文件检查，只演示 1 人和 2 人两档。文中讨论的无人审查场景不在练习中开放。这里的 2 人建议不等于已有两张有效票，也不能抵消失败的测试。
+本地策略参考 [Anthropic SDK 审批配置](https://github.com/anthropics/claude-agent-sdk-python/blob/6194733ee06e0a032d1c34afaafe0363d23aeb1e/.claude/approvals.yml#L5-L55)。早期的 `lab.py` 练习增加了 CI、证据与特殊文件检查，只演示 1 人和 2 人两档。通用入口 `python3 -m reviewlab demo` 覆盖 0、1、2 人和独立复核下限。这里的 2 人建议不等于已有两张有效票，也不能抵消失败的测试。
 
 ## 第三轮，复现一次检查漏判
 
