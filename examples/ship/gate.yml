@@ -1,0 +1,89 @@
+# Inactive example. Install both files as described in README.md.
+name: ReviewLab ship
+"on":
+  workflow_run:
+    workflows: ["ReviewLab PR signal"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Current PR number to inspect from the default branch
+        required: true
+        type: string
+permissions:
+  contents: read
+  pull-requests: read
+  checks: read
+jobs:
+  assess:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      PR: ${{ github.event.workflow_run.pull_requests[0].number || inputs.pr }}
+      GIT_TERMINAL_PROMPT: "0"
+    steps:
+      - name: Verify event metadata and fetch only the pinned public tool
+        shell: bash
+        env:
+          ENGINE: ${{ vars.REVIEWLAB_REPOSITORY }}
+          PIN: ${{ vars.REVIEWLAB_SHA }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == "refs/heads/$DEFAULT_BRANCH" ]]
+          [[ "$PR" =~ ^[1-9][0-9]*$ ]]
+          if [[ "$GITHUB_EVENT_NAME" == workflow_run ]]; then
+            jq -e '.workflow_run | (.event == "pull_request" or .event == "pull_request_review")
+              and .path == ".github/workflows/review.yml"
+              and (.pull_requests | length == 1)
+              and .pull_requests[0].base.repo.id == .repository.id
+              and .pull_requests[0].head.sha == .head_sha' "$GITHUB_EVENT_PATH" >/dev/null
+          fi
+          [[ "$PIN" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$ENGINE" =~ ^[A-Za-z0-9_-]+/[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]]
+          git init --quiet engine
+          git -C engine fetch --quiet --no-tags --depth=1 "https://github.com/$ENGINE.git" "$PIN"
+          git -C engine checkout --quiet --detach "$PIN"
+          test "$(git -C engine rev-parse HEAD)" = "$PIN"
+      - name: Read the live PR and assess Git objects without a candidate checkout
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODE: ${{ vars.REVIEWLAB_MODE || 'observe' }}
+          BASE_SHA: ${{ github.event.workflow_run.pull_requests[0].base.sha }}
+          HEAD_SHA: ${{ github.event.workflow_run.pull_requests[0].head.sha }}
+        run: |
+          set -euo pipefail
+          case "$MODE" in
+            observe) set -- ;;
+            require-ready) set -- --require-ready ;;
+            *) exit 2 ;;
+          esac
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            read -r BASE_SHA HEAD_SHA < <(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '[.base.sha,.head.sha] | @tsv')
+          fi
+          [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ && "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]
+          objects="$RUNNER_TEMP/review-objects.git"
+          policy="$RUNNER_TEMP/trusted-policy.json"
+          git init --quiet --bare "$objects"
+          git -C "$objects" -c 'credential.helper=!gh auth git-credential' fetch --quiet --no-tags \
+            "https://github.com/$GITHUB_REPOSITORY.git" "$BASE_SHA" \
+            "refs/heads/$DEFAULT_BRANCH:refs/heads/control" "refs/pull/$PR/head:refs/heads/candidate"
+          test "$(git -C "$objects" rev-parse refs/heads/control)" = "$GITHUB_SHA"
+          test "$(git -C "$objects" rev-parse refs/heads/candidate)" = "$HEAD_SHA"
+          git -C "$objects" cat-file blob "$GITHUB_SHA:.review/gate.json" > "$policy"
+          cd engine
+          code=0
+          python3 -m reviewlab ship --repo "$objects" --github "$GITHUB_REPOSITORY" --pr "$PR" \
+            --expect-base "$BASE_SHA" --expect-head "$HEAD_SHA" --policy "$policy" --json "$@" \
+            > "$RUNNER_TEMP/report.json" || code=$?
+          if (( code > 1 )); then exit "$code"; fi
+          # No PR text, findings, paths or raw JSON in logs or summaries.
+          jq -er --arg base "$BASE_SHA" --arg head "$HEAD_SHA" --arg pr "$PR" --arg mode "$MODE" '
+            select(.base == $base and .head == $head and (.number | tostring) == $pr)
+            | select(.status | IN("ready","waiting","blocked","escalated","closed","merged"))
+            | select(.risk | IN("low","normal","high"))
+            | select((.quorum.missing | type) == "number" and (.quorum.reviews_needed | type) == "number")
+            | "### PR #\($pr) · \($mode) · \(.status)\n\nRisk: \(.risk) · Missing reviews: \(.quorum.missing)/\(.quorum.reviews_needed)\n\nBase: \($base)\n\nHead: \($head)"
+          ' "$RUNNER_TEMP/report.json" >> "$GITHUB_STEP_SUMMARY"
+          exit "$code"

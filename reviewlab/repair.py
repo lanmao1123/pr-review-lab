@@ -51,7 +51,13 @@ def prepare(repo, report, diagnosis=""):
                           "candidate": changes, "base_changes": target}, ensure_ascii=False, indent=2)
     require(len(content.encode()) <= 32768 and not safety.unsafe_outbound(content),
             "修复上下文过大或含敏感内容，未发送")
-    request["messages"] = [{"role": "system", "content": PROMPT}, {"role": "user", "content": content}]
+    prompt = PROMPT
+    if "ship" in report:
+        from .ship_risk import protected
+        require(not any(protected(p) for p in paths),
+                "Ship 受保护路径只允许维护者修复")
+        prompt = (Path(__file__).with_name("prompts") / "repair.md").read_text(encoding="utf8") + PROMPT
+    request["messages"] = [{"role": "system", "content": prompt}, {"role": "user", "content": content}]
     preview.pop("digest")
     preview["digest"] = policy_id(preview) if preview["endpoint"] else None
     return preview
