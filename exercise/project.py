@@ -1,5 +1,8 @@
 """Synthetic exercise. A save must update the originally requested project."""
+import asyncio
 
 
-def save_current(store, target_id, milliamps):
+async def save_current(store, target_id, milliamps):
+    # Normalization may yield while the user switches projects.
+    await asyncio.sleep(0)
     store.values[target_id] = int(milliamps)
